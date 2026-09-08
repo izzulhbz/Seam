@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Seam{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div class="shell">
+
+  <aside class="rail">
+    <p class="rail__mark">Seam<span>LSB verification workbench</span></p>
+    <nav class="rail__nav">
+      <a class="rail__link {{ 'is-active' if active == 'overview' }}" href="{{ url_for('main.index') }}">Overview</a>
+      <a class="rail__link {{ 'is-active' if active == 'image' }}" href="{{ url_for('image.page') }}">Image</a>
+      <a class="rail__link {{ 'is-active' if active == 'audio' }}" href="{{ url_for('audio.page') }}">Audio</a>
+    </nav>
+  </aside>
+
+  <main class="main">
+    {% block content %}{% endblock %}
+  </main>
+
+</div>
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
