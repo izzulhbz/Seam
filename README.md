@@ -15,6 +15,7 @@ Open http://127.0.0.1:5000
 
 ## Repo Structure
 
+```text
 INF2005-Steganography-Program
 │
 ├── app/                          # Application package
@@ -51,6 +52,7 @@ INF2005-Steganography-Program
 ├── README.md                     # Setup, what's stubbed, the JSON step contract
 ├── requirements.txt              # Flask, Pillow, numpy, pycryptodome
 └── run.py                        # Entry point — python run.py
+```
 
 ## What's here
 
