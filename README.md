@@ -19,27 +19,27 @@ Open http://127.0.0.1:5000
 INF2005-Steganography-Program
 │
 ├── app/                          # Application package
-│   ├── __init__.py               # App factory — config, folders, blueprint registration
+│   ├── __init__.py               # App factory - config, folders, blueprint registration
 │   │
 │   ├── core/                     # Security logic. No Flask imports, so it stays testable
 │   │   ├── __init__.py           # Marks the package
-│   │   ├── lsb_image.py          # STUB — capacity_bits, embed, extract for PNG
-│   │   ├── lsb_audio.py          # STUB — capacity_bits, embed, extract for WAV
-│   │   ├── hashing.py            # PLACEHOLDER — SHA-256 integrity hashing (FR9)
-│   │   └── cryptography.py       # PLACEHOLDER — sign and verify (FR4)
+│   │   ├── lsb_image.py          # STUB - capacity_bits, embed, extract for PNG
+│   │   ├── lsb_audio.py          # STUB - capacity_bits, embed, extract for WAV
+│   │   ├── hashing.py            # PLACEHOLDER - SHA-256 integrity hashing (FR9)
+│   │   └── cryptography.py       # PLACEHOLDER - sign and verify (FR4)
 │   │
-│   ├── routes/                   # Controller layer — validates uploads, calls core
+│   ├── routes/                   # Controller layer - validates uploads, calls core
 │   │   ├── __init__.py           # save_upload, todo/error helpers, step id lists
 │   │   ├── main_routes.py        # Overview page and the file download endpoint
 │   │   ├── image_routes.py       # /image page, /image/protect, /image/verify
 │   │   └── audio_routes.py       # /audio page, /audio/protect, /audio/verify
 │   │
 │   ├── static/
-│   │   ├── css/style.css         # Whole stylesheet — tokens, layout, step and verdict states
+│   │   ├── css/style.css         # Whole stylesheet - tokens, layout, step and verdict states
 │   │   └── js/main.js            # Tabs, drag-and-drop, form submit, step and verdict rendering
 │   │
 │   └── templates/
-│       ├── base.html             # Shell — sidebar nav, fonts, script and style tags
+│       ├── base.html             # Shell - sidebar nav, fonts, script and style tags
 │       ├── index.html            # Overview page with the two entry cards
 │       ├── image_mod.html        # Image Protect/Verify forms plus steps 1-6 and 7-10
 │       └── audio_mod.html        # Same for audio
@@ -51,7 +51,7 @@ INF2005-Steganography-Program
 ├── .gitignore                    # Blocks venv, caches, key material, instance/
 ├── README.md                     # Setup, what's stubbed, the JSON step contract
 ├── requirements.txt              # Flask, Pillow, numpy, pycryptodome
-└── run.py                        # Entry point — python run.py
+└── run.py                        # Entry point - python run.py
 ```
 
 ## What's here
