@@ -15,7 +15,7 @@ Open http://127.0.0.1:5000
 
 ## Repo Structure
 
-stego_crypto_project/
+INF2005-Steganography-Program
 │
 ├── app/                          # Application package
 │   ├── __init__.py               # App factory — config, folders, blueprint registration
