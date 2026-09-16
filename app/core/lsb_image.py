@@ -19,7 +19,7 @@ PLACEMENT_KDF_ITERATIONS = 200_000
 PLACEMENT_KEY_BYTES = 32
 PLACEMENT_DOMAIN = b"STGI-route-v1\x00"
 # Operational limit, not a header field. One-million-pixel route benchmark:
-MAX_ROUTE_PIXELS = 1_000_000
+MAX_ROUTE_PIXELS = 2_000_000
 
 
 def load_png(image_path):
