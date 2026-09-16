@@ -85,7 +85,7 @@
                `<span class="verdict__label">${escapeHtml(label || "Result")}</span>` +
                `<span class="verdict__reason">${escapeHtml(data.reason || "")}</span></div>`;
     if (data.download_url) {
-      html += `<a class="btn download" href="${escapeHtml(data.download_url)}" download>Download protected file</a>`;
+      html += `<a class="btn download" href="${escapeHtml(data.download_url)}" download>Download output file</a>`;
     }
     target.innerHTML = html;
     target.hidden = false;

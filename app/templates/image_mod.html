@@ -3,146 +3,97 @@
 
 {% block content %}
 <header class="page-head">
-  <h1>Image</h1>
-  <p>PNG only. Each channel value gives up its lowest bit, so a 1920&times;1080 image carries
-     roughly 760&nbsp;KB of hidden data - far more than a signed record needs.</p>
+  <h1>Encode a message in a PNG</h1>
+  <p>Choose an 8-bit RGB or RGBA image with up to 1,000,000 pixels. Download a separate
+     encoded PNG while preserving the original and every alpha value.</p>
 </header>
 
-<div class="tabs" role="tablist">
-  <button class="tab" role="tab" id="tab-protect" aria-controls="panel-protect" aria-selected="true">Protect</button>
+<div class="tabs" role="tablist" aria-label="Image workflow">
+  <button class="tab" role="tab" id="tab-protect" aria-controls="panel-protect" aria-selected="true">Encode</button>
   <button class="tab" role="tab" id="tab-verify" aria-controls="panel-verify" aria-selected="false">Verify</button>
 </div>
 
-<!-- Steps 1-6 ---------------------------------------------------------- -->
 <section class="panel tabpanel" id="panel-protect" role="tabpanel" aria-labelledby="tab-protect">
   <div class="stage">
-
-    <form data-endpoint="{{ url_for('image.protect') }}" data-result="#result-protect" data-steps="#steps-protect">
+    <form action="{{ url_for('image.protect') }}" method="post" enctype="multipart/form-data"
+          data-endpoint="{{ url_for('image.protect') }}" data-result="#result-protect" data-steps="#steps-protect">
       <div class="field">
-        <label>Original image <span class="stepref">step 1</span></label>
-        <label class="drop" data-drop>
-          <input type="file" name="cover" accept=".png,image/png" required>
-          <span>Drop a file here or click to choose</span>
+        <label for="p-cover">Original PNG <span class="stepref">step 1</span></label>
+        <label class="drop image-drop" data-drop>
+          <input type="file" id="p-cover" name="cover" accept=".png,image/png" required aria-describedby="p-cover-help">
+          <span>Drop a PNG here or choose a file</span>
           <span class="drop__name" data-drop-name></span>
         </label>
+        <small id="p-cover-help">RGB/RGBA only. Palette, grayscale, 16-bit and animated PNGs are not supported.</small>
       </div>
 
       <div class="field">
-        <label for="p-media-id">Media ID <span class="stepref">step 3</span></label>
-        <input type="text" id="p-media-id" name="media_id" placeholder="IMG-2026-014" required>
-        <small>Goes into the payload. Verification needs the same value.</small>
+        <label for="p-message">Test message <span class="stepref">step 2</span></label>
+        <textarea id="p-message" name="message" rows="4" placeholder="Type your message, including emoji or other languages"
+                  aria-describedby="p-message-help"></textarea>
+        <small id="p-message-help">Saved as UTF-8 bytes, including spaces and line breaks. An empty message is allowed.</small>
       </div>
 
       <div class="field">
-        <label for="p-meta">Metadata</label>
-        <input type="text" id="p-meta" name="metadata" placeholder="Operator, device, release reference">
-        <small>Team-defined. Stored alongside the timestamp and nonce.</small>
-      </div>
-
-      <div class="field">
-        <label for="p-mode">Start location <span class="stepref">step 5</span></label>
-        <select id="p-mode" name="location_mode" data-mode>
-          <option value="derived">Derive it from the media ID</option>
-          <option value="manual">Enter an offset</option>
+        <label for="p-lsb">LSBs per RGB channel</label>
+        <select id="p-lsb" name="lsb_count" aria-describedby="p-lsb-help">
+          {% for count in range(1, 9) %}
+          <option value="{{ count }}">{{ count }} {{ 'bit' if count == 1 else 'bits' }}</option>
+          {% endfor %}
         </select>
-        <small>A derived offset leaves no pointer to the payload inside the file.</small>
+        <small id="p-lsb-help">More bits increase capacity and can visibly change the image. Alpha is never used.</small>
       </div>
 
-      <div class="field" data-offset-field hidden>
-        <label for="p-offset">Offset (channel value index)</label>
-        <input type="number" id="p-offset" name="start_offset" min="0" value="0">
+      <div class="row">
+        <div class="field">
+          <label for="p-x">Starting X (column)</label>
+          <input type="number" id="p-x" name="x" min="0" step="1" value="86" required aria-describedby="p-start-help">
+        </div>
+        <div class="field">
+          <label for="p-y">Starting Y (row)</label>
+          <input type="number" id="p-y" name="y" min="0" step="1" value="0" required aria-describedby="p-start-help">
+        </div>
+      </div>
+      <p class="panel__hint" id="p-start-help">Coordinates start at zero. The first 86 pixels are reserved.
+        (86, 0) works for images at least 87 pixels wide; for a 10-pixel-wide image, use (6, 8).</p>
+
+      <div class="field">
+        <label for="p-passphrase">Placement passphrase</label>
+        <input type="password" id="p-passphrase" name="passphrase" required autocomplete="off"
+               spellcheck="false" autocapitalize="off" aria-describedby="p-passphrase-help">
+        <small id="p-passphrase-help">Use the exact same passphrase to recover the message, including spaces and case.
+          It is not stored in the PNG.</small>
       </div>
 
-      <button class="btn" type="submit">Protect image</button>
+      <p class="panel__hint">This test message is not encrypted or signed. Placement alone does not verify authenticity.</p>
+      <button class="btn" type="submit">Encode image</button>
     </form>
 
-    <ol class="steps" id="steps-protect" style="counter-reset: step 0">
+    <ol class="steps" id="steps-protect" style="counter-reset: step 0" aria-label="Encoding progress">
       <li data-step="select">
-        <b>Select the cover object</b>
-        <span class="steps__detail">Waiting for a PNG.</span>
-      </li>
-      <li data-step="hash">
-        <b>Compute the cover hash</b>
-        <span class="steps__detail">SHA-256 over a representation embedding won't disturb.</span>
+        <b>Validate the image</b>
+        <span class="steps__detail">Waiting for an RGB/RGBA PNG.</span>
       </li>
       <li data-step="payload">
-        <b>Build the payload</b>
-        <span class="steps__detail">Media ID, timestamp, hash, nonce, metadata.</span>
-      </li>
-      <li data-step="sign">
-        <b>Sign it with the private key</b>
-        <span class="steps__detail">The signature travels with the payload.</span>
+        <b>Prepare the message</b>
+        <span class="steps__detail">Convert the typed message to UTF-8 bytes.</span>
       </li>
       <li data-step="embed">
-        <b>Embed from the start location</b>
-        <span class="steps__detail">Payload and signature replace the LSBs from that point on.</span>
+        <b>Embed along the pixel route</b>
+        <span class="steps__detail">Begin at your selected pixel, then scatter across distinct eligible pixels.</span>
       </li>
       <li data-step="output">
-        <b>Output the stego image</b>
-        <span class="steps__detail">Visually identical to the original.</span>
+        <b>Download the encoded PNG</b>
+        <span class="steps__detail">Keep the original. Save the separate output as PNG.</span>
       </li>
     </ol>
-
   </div>
-  <div class="result" id="result-protect" hidden></div>
+  <div class="result" id="result-protect" role="status" aria-live="polite" hidden></div>
 </section>
 
-<!-- Steps 7-10 --------------------------------------------------------- -->
 <section class="panel tabpanel" id="panel-verify" role="tabpanel" aria-labelledby="tab-verify" hidden>
-  <div class="stage">
-
-    <form data-endpoint="{{ url_for('image.verify') }}" data-result="#result-verify" data-steps="#steps-verify">
-      <div class="field">
-        <label>Protected image</label>
-        <label class="drop" data-drop>
-          <input type="file" name="stego" accept=".png,image/png" required>
-          <span>Drop a file here or click to choose</span>
-          <span class="drop__name" data-drop-name></span>
-        </label>
-      </div>
-
-      <div class="field">
-        <label for="v-media-id">Media ID <span class="stepref">step 7</span></label>
-        <input type="text" id="v-media-id" name="media_id" required>
-        <small>The wrong ID derives the wrong start location, and the check says so.</small>
-      </div>
-
-      <div class="field">
-        <label for="v-mode">Start location</label>
-        <select id="v-mode" name="location_mode" data-mode>
-          <option value="derived">Derive it from the media ID</option>
-          <option value="manual">Enter an offset</option>
-        </select>
-      </div>
-
-      <div class="field" data-offset-field hidden>
-        <label for="v-offset">Offset (channel value index)</label>
-        <input type="number" id="v-offset" name="start_offset" min="0" value="0">
-      </div>
-
-      <button class="btn" type="submit">Check image</button>
-    </form>
-
-    <ol class="steps" id="steps-verify" style="counter-reset: step 6">
-      <li data-step="locate">
-        <b>Recover the location and extract</b>
-        <span class="steps__detail">The result explains how the offset was recovered.</span>
-      </li>
-      <li data-step="signature">
-        <b>Check the signature</b>
-        <span class="steps__detail">Public key, against the extracted payload.</span>
-      </li>
-      <li data-step="rehash">
-        <b>Recompute and compare the hash</b>
-        <span class="steps__detail">Current file against the value inside the payload.</span>
-      </li>
-      <li data-step="verdict">
-        <b>Return the verdict</b>
-        <span class="steps__detail">Shown below, with the reason behind it.</span>
-      </li>
-    </ol>
-
-  </div>
-  <div class="result" id="result-verify" hidden></div>
+  <h2 class="panel__title">Verification is awaiting integration</h2>
+  <p class="panel__hint">The final decoder and signature verification will be connected by the team.
+    Recovering readable text alone does not prove authenticity.</p>
 </section>
 {% endblock %}

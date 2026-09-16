@@ -120,7 +120,7 @@ body {
 .field label { display: block; font-size: 13.5px; font-weight: 500; margin-bottom: 6px; }
 .field small { display: block; color: var(--ink-faint); font-size: 12.5px; margin-top: 5px; }
 
-input[type="text"], input[type="number"] {
+input[type="text"], input[type="number"], input[type="password"], textarea {
   width: 100%;
   font: 400 14.5px var(--sans);
   padding: 9px 11px;
@@ -129,7 +129,8 @@ input[type="text"], input[type="number"] {
   border-radius: 2px;
 }
 
-input:focus, select:focus { border-color: var(--teal); }
+input:focus, select:focus, textarea:focus { border-color: var(--teal); }
+textarea { resize: vertical; min-height: 100px; }
 
 select {
   width: 100%;
@@ -202,6 +203,7 @@ select {
 
 .drop:hover, .drop.is-over { border-color: var(--teal); color: var(--ink); }
 .drop input { display: none; }
+.image-drop input { display: block; width: 100%; margin-bottom: 12px; font: inherit; }
 .drop__name { display: block; font: 400 13px var(--mono); color: var(--ink); margin-top: 8px; word-break: break-all; }
 
 .btn {
@@ -237,6 +239,10 @@ select {
 
 .verdict--authentic { border-left-color: var(--ok); }
 .verdict--authentic .verdict__label { color: var(--ok); }
+.verdict--encoded { border-left-color: var(--teal); }
+.verdict--encoded .verdict__label { color: var(--teal); }
+.verdict--encoding-failed { border-left-color: var(--bad); }
+.verdict--encoding-failed .verdict__label { color: var(--bad); }
 
 .verdict--tampered, .verdict--signature-invalid { border-left-color: var(--bad); }
 .verdict--tampered .verdict__label,
@@ -259,5 +265,6 @@ select {
   .main { padding: 26px 20px 56px; }
   .row, .startcards, .stage { grid-template-columns: 1fr; }
   .stage { gap: 26px; }
+  .verdict { flex-direction: column; gap: 6px; }
   .page-head h1 { font-size: 27px; }
 }
