@@ -4,7 +4,7 @@ Response contract, shared by all four handlers:
 
     {
       "ok":           bool,
-      "verdict":      one of encoded | encoding-failed | authentic | tampered | signature-invalid |
+      "verdict":      one of authentic | tampered | signature-invalid |
                       payload-missing | wrong-start-location | cannot-verify,
       "reason":       one sentence explaining the verdict (step 10),
       "download_url": only on a successful protect (step 6),

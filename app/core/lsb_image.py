@@ -1,14 +1,10 @@
+"""LSB replacement for images (FR1, FR5, FR8). PNG only - JPEG re-encoding
+destroys the LSBs.
 
-import hashlib
-import hmac
-import os
-import secrets
-import struct
-import tempfile
-import warnings
-from pathlib import Path
+start_index counts channel values, not pixels: index 4 on an RGB image is the
+green channel of pixel 1. Keep embed() and extract() using the same convention.
+"""
 
-from PIL import Image
 
 RESERVED_PIXELS = 86
 UINT32_MAX = 2**32 - 1
@@ -400,20 +396,6 @@ def extract_for_testing(image_path, passphrase):
         width, height = struct.unpack(">II", prefix[16:24])
         if width * height > MAX_ROUTE_PIXELS:
             raise ValueError(f"Image must contain at most {MAX_ROUTE_PIXELS} pixels.")
-
-    with load_png(source_path) as image:
-        pixel_count = image.width * image.height
-        if not RESERVED_PIXELS < pixel_count <= MAX_ROUTE_PIXELS:
-            raise ValueError(f"Image must contain from 87 through {MAX_ROUTE_PIXELS} pixels.")
-        fields = parse_bootstrap_header(read_bootstrap_header(image))
-        if fields["start_index"] >= pixel_count:
-            raise ValueError("Header starting pixel is outside image bounds.")
-        if fields["payload_length"] * 8 > capacity_bits(image, fields["lsb_count"]):
-            raise ValueError("Header payload length exceeds image capacity.")
-
-        placement_key = derive_placement_key(passphrase, fields["salt"])
-        route = generate_pixel_route(pixel_count, fields["start_index"], placement_key)
-        return extract_payload_bytes(image, fields["payload_length"], fields["lsb_count"], route)
 
 
 def extract(image_path, start_index, length):
