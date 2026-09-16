@@ -3,14 +3,15 @@
 
 {% block content %}
 <header class="page-head">
-  <h1>Image and audio steganography</h1>
-  <p>Encode a test message in a PNG. Audio processing and signed verification are awaiting team integration.</p>
+  <h1>Protect a file, then prove it hasn't changed</h1>
+  <p>Seam hides a signed verification record inside an image or an audio file. The record
+     travels in the file itself, so anyone with the public key can check it later.</p>
 </header>
 
 <div class="startcards">
   <a class="startcard" href="{{ url_for('image.page') }}">
     <h2>Image</h2>
-    <p>Encode a message in an RGB/RGBA PNG. Choose 1–8 LSBs, starting coordinates and a placement passphrase.</p>
+    <p>Protect or verify a PNG. Lossless formats only - re-encoding to JPEG erases the record.</p>
     <em>.png</em>
   </a>
   <a class="startcard" href="{{ url_for('audio.page') }}">
