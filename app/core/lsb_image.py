@@ -1,21 +1,34 @@
 """LSB replacement for images (FR1, FR5, FR8). PNG only - JPEG re-encoding
 destroys the LSBs.
 
-start_index counts channel values, not pixels: index 4 on an RGB image is the
-green channel of pixel 1. Keep embed() and extract() using the same convention.
+start_index counts PIXELS, not channel values: it is y * width + x, so on a
+40-wide image x=10, y=3 is index 130. Each pixel on the route carries bits in
+all three of R, G and B, so one pixel holds 3 * lsb_count bits. Alpha is never
+written to. Pixels 0..RESERVED_PIXELS-1 are reserved for the bootstrap header
+and are excluded from the payload route.
 """
 
 
+import os
+import struct
+import tempfile
+import warnings
+from pathlib import Path
+
+from PIL import Image
+
+from .placement import derive_placement_key, generate_pixel_route, MAX_ROUTE_PIXELS
+
+
+# The bootstrap needs BOOTSTRAP_STRUCT.size * 8 channel values, which is 43
+# pixels at 16 bytes. The reserved block stays at 86 so the header can grow
+# without moving the payload route, and so members 2, 3 and 5 keep one constant.
 RESERVED_PIXELS = 86
 UINT32_MAX = 2**32 - 1
 FORMAT_MARKER = b"STGI"
 FORMAT_VERSION = 1
-BOOTSTRAP_STRUCT = struct.Struct(">4sBB16sII2s")
-PLACEMENT_KDF_ITERATIONS = 200_000
-PLACEMENT_KEY_BYTES = 32
-PLACEMENT_DOMAIN = b"STGI-route-v1\x00"
-# Operational limit, not a header field. One-million-pixel route benchmark:
-MAX_ROUTE_PIXELS = 2_000_000
+# No salt field: the PBKDF2 salt is the media ID, which the verifier supplies.
+BOOTSTRAP_STRUCT = struct.Struct(">4sBBII2s")
 
 
 def load_png(image_path):
@@ -98,8 +111,8 @@ def validate_encoding_settings(image, data, lsb_count, x, y):
     return start_index
 
 
-def build_bootstrap_header(lsb_count, salt, start_index, payload_length):
-    
+def build_bootstrap_header(lsb_count, start_index, payload_length):
+
     for name, value, minimum, maximum in (
         ("LSB count", lsb_count, 1, 8),
         ("Starting pixel index", start_index, RESERVED_PIXELS, UINT32_MAX),
@@ -109,14 +122,11 @@ def build_bootstrap_header(lsb_count, salt, start_index, payload_length):
             raise ValueError(f"{name} must be an integer.")
         if not minimum <= value <= maximum:
             raise ValueError(f"{name} must be from {minimum} through {maximum}.")
-    if not isinstance(salt, bytes) or len(salt) != 16:
-        raise ValueError("Salt must be exactly 16 bytes.")
 
     return BOOTSTRAP_STRUCT.pack(
         FORMAT_MARKER,
         FORMAT_VERSION,
         lsb_count,
-        salt,
         start_index,
         payload_length,
         b"\x00\x00",
@@ -126,9 +136,9 @@ def build_bootstrap_header(lsb_count, salt, start_index, payload_length):
 def parse_bootstrap_header(header_bytes):
     
     if not isinstance(header_bytes, bytes) or len(header_bytes) != BOOTSTRAP_STRUCT.size:
-        raise ValueError("Bootstrap header must be exactly 32 bytes.")
+        raise ValueError(f"Bootstrap header must be exactly {BOOTSTRAP_STRUCT.size} bytes.")
 
-    marker, version, lsb_count, salt, start_index, payload_length, reserved = (
+    marker, version, lsb_count, start_index, payload_length, reserved = (
         BOOTSTRAP_STRUCT.unpack(header_bytes)
     )
     if marker != FORMAT_MARKER:
@@ -144,52 +154,9 @@ def parse_bootstrap_header(header_bytes):
 
     return {
         "lsb_count": lsb_count,
-        "salt": salt,
         "start_index": start_index,
         "payload_length": payload_length,
     }
-
-
-def derive_placement_key(passphrase, salt):
-    
-    if not isinstance(passphrase, str) or not passphrase:
-        raise ValueError("Passphrase must be a nonempty string.")
-    if not isinstance(salt, bytes) or len(salt) != 16:
-        raise ValueError("Salt must be exactly 16 bytes.")
-    try:
-        passphrase_bytes = passphrase.encode("utf-8")
-    except UnicodeEncodeError:
-        raise ValueError("Passphrase must contain valid UTF-8 text.") from None
-
-    return hashlib.pbkdf2_hmac(
-        "sha256", passphrase_bytes, salt, PLACEMENT_KDF_ITERATIONS,
-        dklen=PLACEMENT_KEY_BYTES,
-    )
-
-
-def generate_pixel_route(pixel_count, start_index, placement_key):
-    
-    if isinstance(pixel_count, bool) or not isinstance(pixel_count, int):
-        raise ValueError("Pixel count must be an integer.")
-    if not RESERVED_PIXELS < pixel_count <= MAX_ROUTE_PIXELS:
-        raise ValueError(f"Pixel count must be from 87 through {MAX_ROUTE_PIXELS}.")
-    if isinstance(start_index, bool) or not isinstance(start_index, int):
-        raise ValueError("Starting pixel index must be an integer.")
-    if not RESERVED_PIXELS <= start_index < pixel_count:
-        raise ValueError("Starting pixel must be within the image and outside reserved indices 0 through 85.")
-    if not isinstance(placement_key, bytes) or len(placement_key) != PLACEMENT_KEY_BYTES:
-        raise ValueError("Placement key must be exactly 32 bytes.")
-
-    scored_pixels = [
-        (hmac.digest(placement_key, PLACEMENT_DOMAIN + index.to_bytes(4, "big"), "sha256"), index)
-        for index in range(RESERVED_PIXELS, pixel_count)
-        if index != start_index
-    ]
-    # Tuple ordering compares the full digest first, then the index on ties.
-    scored_pixels.sort()
-    route = [start_index]
-    route.extend(index for _, index in scored_pixels)
-    return route
 
 
 def embed_bootstrap_header(image, header_bytes):
@@ -337,8 +304,8 @@ def extract_payload_bytes(image, payload_length, lsb_count, route):
     return bytes(payload)
 
 
-def embed(image_path, data, output_path, *, lsb_count, x, y, passphrase):
-    
+def embed(image_path, data, output_path, *, lsb_count, x, y, passphrase, media_id):
+
     source_path = Path(image_path)
     destination = Path(output_path)
     if destination.suffix.lower() != ".png":
@@ -363,10 +330,9 @@ def embed(image_path, data, output_path, *, lsb_count, x, y, passphrase):
         if image.width * image.height > MAX_ROUTE_PIXELS:
             raise ValueError(f"Image must contain at most {MAX_ROUTE_PIXELS} pixels.")
         start_index = validate_encoding_settings(image, data, lsb_count, x, y)
-        salt = secrets.token_bytes(16)
-        header = build_bootstrap_header(lsb_count, salt, start_index, len(data))
-        placement_key = derive_placement_key(passphrase, salt)
-        route = generate_pixel_route(image.width * image.height, start_index, placement_key)
+        header = build_bootstrap_header(lsb_count, start_index, len(data))
+        placement_key = derive_placement_key(passphrase, media_id)
+        route = generate_pixel_route(image.width * image.height, start_index, placement_key, RESERVED_PIXELS)
 
         with embed_bootstrap_header(image, header) as with_header:
             with embed_payload_bytes(with_header, data, lsb_count, route) as encoded:
@@ -387,8 +353,14 @@ def embed(image_path, data, output_path, *, lsb_count, x, y, passphrase):
     return destination
 
 
-def extract_for_testing(image_path, passphrase):
-    """Recover payload bytes for round-trip tests, without authenticity checks."""
+def extract_for_testing(image_path, passphrase, media_id):
+    """Recover payload bytes for round-trip tests, without authenticity checks.
+
+    Inverse of embed(). Reads the bootstrap header to recover depth, start
+    pixel and length, rebuilds the route from the passphrase and media ID, and
+    reads the payload back. Says nothing about whether the payload is genuine -
+    the signature and hash checks live above this layer.
+    """
     source_path = Path(image_path)
     with source_path.open("rb") as source:
         prefix = source.read(24)
@@ -396,6 +368,23 @@ def extract_for_testing(image_path, passphrase):
         width, height = struct.unpack(">II", prefix[16:24])
         if width * height > MAX_ROUTE_PIXELS:
             raise ValueError(f"Image must contain at most {MAX_ROUTE_PIXELS} pixels.")
+
+    with load_png(source_path) as image:
+        pixel_count = image.width * image.height
+        if pixel_count > MAX_ROUTE_PIXELS:
+            raise ValueError(f"Image must contain at most {MAX_ROUTE_PIXELS} pixels.")
+
+        header = parse_bootstrap_header(read_bootstrap_header(image))
+        if header["start_index"] >= pixel_count:
+            raise ValueError("Header starting pixel lies outside this image.")
+
+        placement_key = derive_placement_key(passphrase, media_id)
+        route = generate_pixel_route(
+            pixel_count, header["start_index"], placement_key, RESERVED_PIXELS
+        )
+        return extract_payload_bytes(
+            image, header["payload_length"], header["lsb_count"], route
+        )
 
 
 def extract(image_path, start_index, length):
