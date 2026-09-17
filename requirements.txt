@@ -2,3 +2,6 @@ Flask==3.0.3
 Pillow==10.4.0
 numpy==2.1.1
 pycryptodome==3.20.0
+
+# tests
+pytest==9.1.1
