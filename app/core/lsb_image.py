@@ -353,14 +353,28 @@ def embed(image_path, data, output_path, *, lsb_count, x, y, passphrase, media_i
     return destination
 
 
-def extract_for_testing(image_path, passphrase, media_id):
-    """Recover payload bytes for round-trip tests, without authenticity checks.
+def extract(image_path, passphrase=None, media_id=None, *, start_index=None, length=None):
+    """Recover payload bytes and start-location metadata from a stego PNG image.
 
-    Inverse of embed(). Reads the bootstrap header to recover depth, start
-    pixel and length, rebuilds the route from the passphrase and media ID, and
-    reads the payload back. Says nothing about whether the payload is genuine -
-    the signature and hash checks live above this layer.
+    Workflow (FR1, FR7, FR8):
+    1. Validates PNG signature and dimensions before loading pixel data.
+    2. Loads PNG and reads the 16-byte bootstrap header from reserved pixels 0..85.
+    3. Parses header: validates magic marker b'STGI', version, lsb_count (1..8),
+       start_index, and payload_length.
+    4. Derives the 32-byte placement key from the passphrase and media_id via PBKDF2.
+    5. Reconstructs the deterministic pseudo-random pixel route using HMAC-SHA256.
+    6. Extracts payload_length bytes along that route from the RGB channels.
+
+    Returns:
+        tuple[bytes, dict]: (payload_bytes, metadata)
     """
+    # Support backward-compatible positional call extract(image_path, start_index, length)
+    if isinstance(passphrase, int) and isinstance(media_id, int):
+        start_index = passphrase
+        length = media_id
+        passphrase = None
+        media_id = None
+
     source_path = Path(image_path)
     with source_path.open("rb") as source:
         prefix = source.read(24)
@@ -371,22 +385,52 @@ def extract_for_testing(image_path, passphrase, media_id):
 
     with load_png(source_path) as image:
         pixel_count = image.width * image.height
-        if pixel_count > MAX_ROUTE_PIXELS:
-            raise ValueError(f"Image must contain at most {MAX_ROUTE_PIXELS} pixels.")
+        if not RESERVED_PIXELS < pixel_count <= MAX_ROUTE_PIXELS:
+            raise ValueError(f"Image must contain from 87 through {MAX_ROUTE_PIXELS} pixels.")
 
         header = parse_bootstrap_header(read_bootstrap_header(image))
         if header["start_index"] >= pixel_count:
             raise ValueError("Header starting pixel lies outside this image.")
 
-        placement_key = derive_placement_key(passphrase, media_id)
-        route = generate_pixel_route(
-            pixel_count, header["start_index"], placement_key, RESERVED_PIXELS
-        )
-        return extract_payload_bytes(
-            image, header["payload_length"], header["lsb_count"], route
+        actual_start_index = start_index if start_index is not None else header["start_index"]
+        actual_payload_length = length if length is not None else header["payload_length"]
+        lsb_count = header["lsb_count"]
+
+        if passphrase is not None and media_id is not None:
+            placement_key = derive_placement_key(passphrase, media_id)
+            route = generate_pixel_route(
+                pixel_count, actual_start_index, placement_key, RESERVED_PIXELS
+            )
+        else:
+            route = [actual_start_index] + [
+                idx for idx in range(RESERVED_PIXELS, pixel_count) if idx != actual_start_index
+            ]
+
+        payload = extract_payload_bytes(
+            image, actual_payload_length, lsb_count, route
         )
 
+        metadata = {
+            "start_index": actual_start_index,
+            "x": actual_start_index % image.width,
+            "y": actual_start_index // image.width,
+            "lsb_count": lsb_count,
+            "payload_length": actual_payload_length,
+            "pixel_count": pixel_count,
+            "width": image.width,
+            "height": image.height,
+        }
+        return payload, metadata
 
-def extract(image_path, start_index, length):
-    """Read `length` bytes back out of the LSBs from `start_index` on."""
-    raise NotImplementedError
+
+def extract_for_testing(image_path, passphrase, media_id):
+    """Recover payload bytes for round-trip tests, without authenticity checks.
+
+    Inverse of embed(). Reads the bootstrap header to recover depth, start
+    pixel and length, rebuilds the route from the passphrase and media ID, and
+    reads the payload back. Says nothing about whether the payload is genuine -
+    the signature and hash checks live above this layer.
+    """
+    payload, _ = extract(image_path, passphrase, media_id)
+    return payload
+

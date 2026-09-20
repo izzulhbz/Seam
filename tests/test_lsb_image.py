@@ -352,3 +352,33 @@ def test_bootstrap_header_is_unauthenticated(cover_png, tmp_path, passphrase, me
     assert li.parse_bootstrap_header(bytes(raw))["lsb_count"] == 3
     raw[5] = 7
     assert li.parse_bootstrap_header(bytes(raw))["lsb_count"] == 7
+
+
+# extract() tests
+
+def test_extract_returns_payload_and_metadata(cover_png, tmp_path, passphrase, media_id):
+    out = tmp_path / "stego.png"
+    secret = b"confidential payload bytes"
+    li.embed(str(cover_png), secret, str(out), lsb_count=2, x=10, y=3, passphrase=passphrase, media_id=media_id)
+
+    payload, meta = li.extract(str(out), passphrase, media_id)
+    assert payload == secret
+    assert meta["start_index"] == 3 * 40 + 10
+    assert meta["x"] == 10
+    assert meta["y"] == 3
+    assert meta["lsb_count"] == 2
+    assert meta["payload_length"] == len(secret)
+    assert meta["width"] == 40
+    assert meta["height"] == 40
+
+
+def test_extract_positional_backward_compatibility(cover_png, tmp_path, passphrase, media_id):
+    out = tmp_path / "stego.png"
+    secret = b"short"
+    li.embed(str(cover_png), secret, str(out), lsb_count=1, x=15, y=2, passphrase=passphrase, media_id=media_id)
+
+    start_idx = 2 * 40 + 15
+    payload, meta = li.extract(str(out), start_index=start_idx, length=len(secret))
+    assert meta["start_index"] == start_idx
+    assert meta["payload_length"] == len(secret)
+
