@@ -34,9 +34,36 @@
       </div>
 
       <div class="field">
+        <label for="p-message">Secret message <span class="stepref">step 3</span></label>
+        <textarea id="p-message" name="message" rows="3" placeholder="The text to hide inside the image" required></textarea>
+        <small>Signed and embedded. Verification recovers this exact text.</small>
+      </div>
+
+      <div class="field">
         <label for="p-meta">Metadata</label>
         <input type="text" id="p-meta" name="metadata" placeholder="Operator, device, release reference">
         <small>Team-defined. Stored alongside the timestamp and nonce.</small>
+      </div>
+
+      <div class="field">
+        <label for="p-passphrase">Passphrase <span class="stepref">step 4</span></label>
+        <input type="password" id="p-passphrase" name="passphrase" placeholder="Decides where the payload starts" required>
+        <small>Salted with the Media ID. Verification needs both to find the payload.</small>
+      </div>
+
+      <div class="field">
+        <label>Signing key <span class="stepref">step 4</span></label>
+        <label class="drop" data-drop>
+          <input type="file" name="private_key" accept=".pem,.key,application/x-pem-file">
+          <span>Drop a private key PEM here or click to choose</span>
+          <span class="drop__name" data-drop-name></span>
+        </label>
+        <small>
+          ECDSA P-256 private key, in memory only and never written to disk.
+          Leave this empty to sign with the built-in demo key
+          (<a href="{{ url_for('main.demo_public_key') }}">download its public key</a>)
+          &mdash; convenient for a walkthrough, but it proves nothing about who signed.
+        </small>
       </div>
 
       <div class="field">
@@ -105,6 +132,25 @@
         <label for="v-media-id">Media ID <span class="stepref">step 7</span></label>
         <input type="text" id="v-media-id" name="media_id" required>
         <small>The wrong ID derives the wrong start location, and the check says so.</small>
+      </div>
+
+      <div class="field">
+        <label for="v-passphrase">Passphrase</label>
+        <input type="password" id="v-passphrase" name="passphrase" placeholder="The one used to protect this file" required>
+        <small>A wrong passphrase derives the wrong location, and the check says so.</small>
+      </div>
+
+      <div class="field">
+        <label>Sender's public key <span class="stepref">step 8</span></label>
+        <label class="drop" data-drop>
+          <input type="file" name="public_key" accept=".pem,.key,application/x-pem-file">
+          <span>Drop a public key PEM here or click to choose</span>
+          <span class="drop__name" data-drop-name></span>
+        </label>
+        <small>
+          The signature is checked against this key. Leave empty to use the
+          built-in demo key.
+        </small>
       </div>
 
       <div class="field">

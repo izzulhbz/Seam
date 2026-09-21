@@ -23,6 +23,46 @@ from . import record as rc
 DEFAULT_PASSPHRASE = "correct horse battery staple"
 
 
+def load_uploaded_private_key(file_storage) -> Optional[bytes]:
+    """Read an uploaded ECDSA private key straight from the request stream.
+
+    Deliberately never touches disk. save_upload() would write it into
+    instance/uploads, where it would sit around in cleartext long after the
+    request; a signing key has no business being persisted server-side at all.
+
+    Returns None when no file was supplied, so the caller can fall back to the
+    demo key. Raises ValueError when a file was supplied but is not a usable
+    private key, because silently falling back would sign with the wrong key
+    and still report success.
+    """
+    if file_storage is None or not file_storage.filename:
+        return None
+
+    pem = file_storage.read()
+    if not pem.strip():
+        raise ValueError("The signing key file is empty.")
+    try:
+        cg.load_private_key(pem)
+    except (ValueError, IndexError, TypeError) as exc:
+        raise ValueError(f"Not a usable ECDSA private key: {exc}") from exc
+    return pem
+
+
+def load_uploaded_public_key(file_storage) -> Optional[bytes]:
+    """Read an uploaded public key. Returns None when none was supplied."""
+    if file_storage is None or not file_storage.filename:
+        return None
+
+    pem = file_storage.read()
+    if not pem.strip():
+        raise ValueError("The public key file is empty.")
+    try:
+        cg.load_public_key(pem)
+    except (ValueError, IndexError, TypeError) as exc:
+        raise ValueError(f"Not a usable public key: {exc}") from exc
+    return pem
+
+
 def get_server_keypair(instance_path: Optional[str] = None) -> Tuple[bytes, bytes]:
     """Retrieve or generate persistent demo keypair in instance directory."""
     if instance_path:
