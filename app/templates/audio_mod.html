@@ -34,22 +34,64 @@
       </div>
 
       <div class="field">
+        <label for="p-message">Secret message <span class="stepref">step 3</span></label>
+        <textarea id="p-message" name="message" rows="3" placeholder="The text to hide inside the audio" required></textarea>
+        <small>Signed and embedded. Verification recovers this exact text.</small>
+      </div>
+
+      <div class="field">
         <label for="p-meta">Metadata</label>
         <input type="text" id="p-meta" name="metadata" placeholder="Operator, device, release reference">
         <small>Team-defined. Stored alongside the timestamp and nonce.</small>
       </div>
 
       <div class="field">
+        <label for="p-passphrase">Passphrase <span class="stepref">step 4</span></label>
+        <input type="password" id="p-passphrase" name="passphrase" placeholder="Decides where the payload starts" required>
+        <small>Salted with the Media ID. Verification needs both to find the payload.</small>
+      </div>
+
+      <div class="field">
+        <label>Signing key <span class="stepref">step 4</span></label>
+        <label class="drop" data-drop>
+          <input type="file" name="private_key" accept=".pem,.key,application/x-pem-file">
+          <span>Drop a private key PEM here or click to choose</span>
+          <span class="drop__name" data-drop-name></span>
+        </label>
+        <small>
+          ECDSA P-256 private key, in memory only and never written to disk.
+          Leave this empty to sign with the built-in demo key
+          (<a href="{{ url_for('main.demo_public_key') }}">download its public key</a>)
+          &mdash; convenient for a walkthrough, but it proves nothing about who signed.
+        </small>
+      </div>
+
+      <div class="field">
+        <label for="p-depth">LSB depth <span class="stepref">step 5</span></label>
+        <select id="p-depth" name="lsb_count">
+          <option value="1">1 bit per sample &mdash; quietest</option>
+          <option value="2" selected>2 bits per sample</option>
+          <option value="3">3 bits per sample</option>
+          <option value="4">4 bits per sample</option>
+          <option value="5">5 bits per sample</option>
+          <option value="6">6 bits per sample</option>
+          <option value="7">7 bits per sample</option>
+          <option value="8">8 bits per sample &mdash; highest capacity, most audible</option>
+        </select>
+        <small>Fixed for this file the moment you protect it. Verification reads it back from the bootstrap block.</small>
+      </div>
+
+      <div class="field">
         <label for="p-mode">Start location <span class="stepref">step 5</span></label>
         <select id="p-mode" name="location_mode" data-mode>
-          <option value="derived">Derive it from the media ID</option>
-          <option value="manual">Enter an offset</option>
+          <option value="derived">Derive it from the passphrase and media ID</option>
+          <option value="manual">Enter a start slot</option>
         </select>
-        <small>A derived offset leaves no pointer to the payload inside the file.</small>
+        <small>A derived slot leaves no pointer to the payload inside the file.</small>
       </div>
 
       <div class="field" data-offset-field hidden>
-        <label for="p-offset">Offset (sample index)</label>
+        <label for="p-offset">Start slot (0-based, past the reserved bootstrap samples)</label>
         <input type="number" id="p-offset" name="start_offset" min="0" value="0">
       </div>
 
@@ -108,15 +150,34 @@
       </div>
 
       <div class="field">
+        <label for="v-passphrase">Passphrase</label>
+        <input type="password" id="v-passphrase" name="passphrase" placeholder="The one used to protect this file" required>
+        <small>A wrong passphrase derives the wrong location, and the check says so.</small>
+      </div>
+
+      <div class="field">
+        <label>Sender's public key <span class="stepref">step 8</span></label>
+        <label class="drop" data-drop>
+          <input type="file" name="public_key" accept=".pem,.key,application/x-pem-file">
+          <span>Drop a public key PEM here or click to choose</span>
+          <span class="drop__name" data-drop-name></span>
+        </label>
+        <small>
+          The signature is checked against this key. Leave empty to use the
+          built-in demo key.
+        </small>
+      </div>
+
+      <div class="field">
         <label for="v-mode">Start location</label>
         <select id="v-mode" name="location_mode" data-mode>
-          <option value="derived">Derive it from the media ID</option>
-          <option value="manual">Enter an offset</option>
+          <option value="derived">Derive it from the passphrase and media ID</option>
+          <option value="manual">Enter a start slot</option>
         </select>
       </div>
 
       <div class="field" data-offset-field hidden>
-        <label for="v-offset">Offset (sample index)</label>
+        <label for="v-offset">Start slot (0-based, past the reserved bootstrap samples)</label>
         <input type="number" id="v-offset" name="start_offset" min="0" value="0">
       </div>
 

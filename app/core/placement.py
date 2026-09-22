@@ -79,6 +79,58 @@ def derive_placement_key(passphrase, media_id):
     return subkey(derive_seed(passphrase, media_id), LABEL_LOCATION)
 
 
+def derive_start_slot(placement_key, capacity, depth, usable_slots):
+    """The derived start location, per the workflow spec's step 11:
+
+        offset = HMAC(k_loc, capacity || depth) mod len(usable)
+
+    Nothing about the location is stored in the carrier - the verifier re-derives
+    it from the same passphrase and media ID. Because capacity and depth are both
+    mixed in, the same passphrase lands the record somewhere different in every
+    file, and at a different place again if the depth changes.
+    """
+    for name, value in (("Capacity", capacity), ("Usable slot count", usable_slots)):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer.")
+    if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= 8:
+        raise ValueError("Depth must be an integer from 1 through 8.")
+    if not isinstance(placement_key, bytes) or len(placement_key) != PLACEMENT_KEY_BYTES:
+        raise ValueError("Placement key must be exactly 32 bytes.")
+
+    material = capacity.to_bytes(8, "big") + depth.to_bytes(1, "big")
+    digest = hmac.digest(placement_key, PLACEMENT_DOMAIN + material, "sha256")
+    return int.from_bytes(digest, "big") % usable_slots
+
+
+def generate_slot_route(usable_slots, start_slot, needed_bits):
+    """A contiguous run of slots from start_slot, wrapping at the end.
+
+    Prefix-stable by construction: the first m slots of an n-bit request are
+    exactly the slots of an m-bit request. Extraction depends on that entirely -
+    it reads the 24-byte record header first, learns the real length from it,
+    then reads the whole record from the same start.
+
+    Costs one modulo per bit rather than one HMAC per unit in the carrier, so
+    unlike generate_pixel_route() it does not care how large the cover is.
+    """
+    for name, value in (
+        ("Usable slot count", usable_slots),
+        ("Bits needed", needed_bits),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be a non-negative integer.")
+    if usable_slots == 0:
+        raise ValueError("Usable slot count must be a positive integer.")
+    if isinstance(start_slot, bool) or not isinstance(start_slot, int):
+        raise ValueError("Starting slot must be an integer.")
+    if not 0 <= start_slot < usable_slots:
+        raise ValueError(f"Starting slot must be from 0 through {usable_slots - 1}.")
+    if needed_bits > usable_slots:
+        raise ValueError("Bits needed exceeds the usable slot count.")
+
+    return [(start_slot + i) % usable_slots for i in range(needed_bits)]
+
+
 def generate_pixel_route(pixel_count, start_index, placement_key, reserved):
 
     if isinstance(pixel_count, bool) or not isinstance(pixel_count, int):

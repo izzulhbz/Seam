@@ -257,6 +257,20 @@ select {
 
 .download { display: inline-block; margin-top: 16px; text-decoration: none; }
 
+.playback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-top: 16px;
+  padding: 16px 20px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.playback__item { flex: 1 1 220px; min-width: 220px; }
+.playback__item b { display: block; font: 600 13px/1.4 var(--cond); color: var(--ink-soft); margin-bottom: 6px; }
+.playback__item audio { width: 100%; }
+
 /* ---- responsive ---- */
 
 @media (max-width: 880px) {
