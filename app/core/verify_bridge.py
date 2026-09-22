@@ -1,0 +1,325 @@
+"""Verification bridge connecting image LSB extraction to cryptographic verification (FR7, FR8, FR9).
+
+Implements the official 4-step verification ladder:
+1. locate: Recover start location and extract raw record bytes.
+2. signature: Authenticate digital signature using ECDSA P-256 public key.
+3. rehash: Compute canonical image hash and verify carrier integrity.
+4. verdict: Map findings to one of the six project verdicts.
+"""
+
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple, Union
+
+import numpy as np
+from PIL import Image
+
+from . import cryptography as cg
+from . import hashing as hs
+from . import lsb_image as li
+from . import record as rc
+
+
+# Default demo passphrase from conftest
+DEFAULT_PASSPHRASE = "correct horse battery staple"
+
+
+def load_uploaded_private_key(file_storage) -> Optional[bytes]:
+    """Read an uploaded ECDSA private key straight from the request stream.
+
+    Deliberately never touches disk. save_upload() would write it into
+    instance/uploads, where it would sit around in cleartext long after the
+    request; a signing key has no business being persisted server-side at all.
+
+    Returns None when no file was supplied, so the caller can fall back to the
+    demo key. Raises ValueError when a file was supplied but is not a usable
+    private key, because silently falling back would sign with the wrong key
+    and still report success.
+    """
+    if file_storage is None or not file_storage.filename:
+        return None
+
+    pem = file_storage.read()
+    if not pem.strip():
+        raise ValueError("The signing key file is empty.")
+    try:
+        cg.load_private_key(pem)
+    except (ValueError, IndexError, TypeError) as exc:
+        raise ValueError(f"Not a usable ECDSA private key: {exc}") from exc
+    return pem
+
+
+def load_uploaded_public_key(file_storage) -> Optional[bytes]:
+    """Read an uploaded public key. Returns None when none was supplied."""
+    if file_storage is None or not file_storage.filename:
+        return None
+
+    pem = file_storage.read()
+    if not pem.strip():
+        raise ValueError("The public key file is empty.")
+    try:
+        cg.load_public_key(pem)
+    except (ValueError, IndexError, TypeError) as exc:
+        raise ValueError(f"Not a usable public key: {exc}") from exc
+    return pem
+
+
+def get_server_keypair(instance_path: Optional[str] = None) -> Tuple[bytes, bytes]:
+    """Retrieve or generate persistent demo keypair in instance directory."""
+    if instance_path:
+        keys_dir = Path(instance_path) / "keys"
+    else:
+        keys_dir = Path("instance") / "keys"
+    keys_dir.mkdir(parents=True, exist_ok=True)
+    priv_file = keys_dir / "private_key.pem"
+    pub_file = keys_dir / "public_key.pem"
+
+    if priv_file.exists() and pub_file.exists():
+        return priv_file.read_bytes(), pub_file.read_bytes()
+
+    priv, pub = cg.generate_keypair()
+    priv_file.write_bytes(priv)
+    pub_file.write_bytes(pub)
+    return priv, pub
+
+
+def rgb_planes(image_or_path: Union[str, Path, Image.Image]) -> np.ndarray:
+    """Extract flattened 1D array of RGB channels for canonical hashing."""
+    if isinstance(image_or_path, (str, Path)):
+        with Image.open(image_or_path) as img:
+            return np.array(img)[..., :3].ravel()
+    return np.array(image_or_path)[..., :3].ravel()
+
+
+
+def verify_image(
+    image_path: Union[str, Path],
+    media_id: str,
+    passphrase: Optional[str] = None,
+    public_pem: Optional[bytes] = None,
+    *,
+    location_mode: str = "derived",
+    start_offset: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Execute the full steganographic verification ladder for a PNG image.
+
+    Returns the standard UI response dictionary containing:
+        ok (bool)
+        verdict (str)
+        reason (str)
+        steps (list of dicts with id, status, detail)
+        payload (dict, if recovered)
+        metadata (dict, if recovered)
+    """
+    image_path = Path(image_path)
+    effective_passphrase = passphrase if (passphrase is not None and passphrase != "") else DEFAULT_PASSPHRASE
+    if public_pem is None:
+        _, public_pem = get_server_keypair()
+
+
+    steps = [
+        {"id": "locate", "status": "todo", "detail": "Waiting to locate payload."},
+        {"id": "signature", "status": "todo", "detail": "Waiting for signature verification."},
+        {"id": "rehash", "status": "todo", "detail": "Waiting for carrier hash check."},
+        {"id": "verdict", "status": "todo", "detail": "Waiting for final verdict."},
+    ]
+
+    # Guard: file presence
+    if not image_path.exists() or not image_path.is_file():
+        steps[0]["status"] = "failed"
+        steps[0]["detail"] = "Image file not found."
+        return {
+            "ok": False,
+            "verdict": "cannot-verify",
+            "reason": "Specified image file does not exist.",
+            "steps": steps,
+        }
+
+    # Step 1 (locate): read bootstrap header and extract raw record bytes
+    try:
+        with li.load_png(image_path) as img:
+            pixel_count = img.width * img.height
+            if pixel_count <= li.RESERVED_PIXELS:
+                steps[0]["status"] = "failed"
+                steps[0]["detail"] = "Image too small to contain bootstrap header."
+                return {
+                    "ok": False,
+                    "verdict": "cannot-verify",
+                    "reason": "Image does not have enough pixels for the header.",
+                    "steps": steps,
+                }
+
+            header_bytes = li.read_bootstrap_header(img)
+            try:
+                bootstrap = li.parse_bootstrap_header(header_bytes)
+            except ValueError as exc:
+                steps[0]["status"] = "failed"
+                steps[0]["detail"] = f"Bootstrap header invalid: {exc}"
+                return {
+                    "ok": False,
+                    "verdict": "payload-missing",
+                    "reason": "No valid steganographic payload marker found in image.",
+                    "steps": steps,
+                }
+
+            # If user selected manual offset, use it; otherwise use bootstrap start_index
+            target_start = start_offset if (location_mode == "manual" and start_offset is not None) else bootstrap["start_index"]
+            lsb_count = bootstrap["lsb_count"]
+            payload_length = bootstrap["payload_length"]
+
+            keys = rc.derive_keys(effective_passphrase, media_id)
+            route = li.generate_pixel_route(pixel_count, target_start, keys.k_loc, li.RESERVED_PIXELS)
+            raw_record = li.extract_payload_bytes(img, payload_length, lsb_count, route)
+
+            x = target_start % img.width
+            y = target_start // img.width
+            steps[0]["status"] = "done"
+            steps[0]["detail"] = (
+                f"Located at pixel ({x}, {y}) [index {target_start}], depth {lsb_count} LSB, "
+                f"recovered {len(raw_record)} raw record bytes."
+            )
+
+    except Exception as exc:
+        steps[0]["status"] = "failed"
+        steps[0]["detail"] = f"Extraction failure: {exc}"
+        return {
+            "ok": False,
+            "verdict": "cannot-verify",
+            "reason": f"Failed to extract payload: {exc}",
+            "steps": steps,
+        }
+
+    # Step 2 (signature & envelope): open record, check magic, authenticate signature
+    payload = None
+    info = None
+    try:
+        payload, info = rc.open_payload(raw_record, keys, public_pem)
+        fp = cg.public_key_fingerprint(public_pem) if public_pem else "standard"
+        steps[1]["status"] = "done"
+        steps[1]["detail"] = f"ECDSA P-256 digital signature verified with key [{fp}]."
+
+    except rc.WrongStartLocation as exc:
+        steps[0]["status"] = "failed"
+        steps[0]["detail"] = "Magic bytes mismatch at extracted route (wrong passphrase or media ID)."
+        steps[1]["status"] = "todo"
+        steps[1]["detail"] = "Skipped due to location mismatch."
+        steps[2]["status"] = "todo"
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = rc.WrongStartLocation.verdict
+        return {
+            "ok": False,
+            "verdict": "wrong-start-location",
+            "reason": str(exc),
+            "steps": steps,
+        }
+
+    except rc.SignatureInvalid as exc:
+        steps[1]["status"] = "failed"
+        steps[1]["detail"] = "Signature does not match record envelope and public key."
+        steps[2]["status"] = "todo"
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = rc.SignatureInvalid.verdict
+        return {
+            "ok": False,
+            "verdict": "signature-invalid",
+            "reason": str(exc),
+            "steps": steps,
+        }
+
+    except rc.Tampered as exc:
+        steps[1]["status"] = "done"
+        steps[2]["status"] = "failed"
+        steps[2]["detail"] = f"Payload tampering detected: {exc}"
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = rc.Tampered.verdict
+        return {
+            "ok": False,
+            "verdict": "tampered",
+            "reason": str(exc),
+            "steps": steps,
+        }
+
+    except rc.RecordError as exc:
+        steps[1]["status"] = "failed"
+        steps[1]["detail"] = f"Record parsing error: {exc}"
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = rc.RecordError.verdict
+        return {
+            "ok": False,
+            "verdict": "cannot-verify",
+            "reason": str(exc),
+            "steps": steps,
+        }
+
+    # Step 3 (rehash): cross-checks and carrier SHA-256 hash comparison
+    # Cross-check 1: Media ID match
+    if payload.get("mediaId") != media_id:
+        steps[2]["status"] = "failed"
+        steps[2]["detail"] = f"Payload mediaId '{payload.get('mediaId')}' does not match expected '{media_id}'."
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = "Tampered"
+        return {
+            "ok": False,
+            "verdict": "tampered",
+            "reason": "Payload media ID does not match the verified carrier ID.",
+            "steps": steps,
+            "payload": payload,
+        }
+
+    # Cross-check 2: Depth match (guarding against unauthenticated bootstrap edits)
+    if payload.get("lsbDepth") != lsb_count:
+        steps[2]["status"] = "failed"
+        steps[2]["detail"] = (
+            f"Carrier bootstrap depth ({lsb_count}) differs from signed depth ({payload.get('lsbDepth')})."
+        )
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = "Tampered"
+        return {
+            "ok": False,
+            "verdict": "tampered",
+            "reason": "Carrier embedding depth differs from signed payload depth.",
+            "steps": steps,
+            "payload": payload,
+        }
+
+    # Cross-check 3: Canonical carrier hash
+    units = rgb_planes(image_path)
+    computed_hash = hs.canonical_hash(units, lsb_count)
+    expected_hash = payload.get("hash")
+
+    if computed_hash != expected_hash:
+        steps[2]["status"] = "failed"
+        steps[2]["detail"] = f"Carrier hash mismatch: computed {computed_hash[:16]}... vs expected {expected_hash[:16]}..."
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = "Tampered"
+        return {
+            "ok": False,
+            "verdict": "tampered",
+            "reason": "Carrier image content was altered or tampered after protection.",
+            "steps": steps,
+            "payload": payload,
+        }
+
+    steps[2]["status"] = "done"
+    steps[2]["detail"] = f"Carrier canonical hash matched SHA-256: {computed_hash[:16]}..."
+
+    # Step 4 (verdict): Authentic
+    steps[3]["status"] = "done"
+    steps[3]["detail"] = "Authentic: Signature and image integrity verified."
+
+    return {
+        "ok": True,
+        "verdict": "authentic",
+        "reason": "Image integrity verified and digital signature authenticated.",
+        "steps": steps,
+        "payload": payload,
+        "metadata": {
+            "start_index": target_start,
+            "x": x,
+            "y": y,
+            "lsb_count": lsb_count,
+            "payload_length": payload_length,
+            "media_id": media_id,
+            "timestamp": payload.get("timestamp"),
+            "nonce": payload.get("nonce"),
+        },
+    }

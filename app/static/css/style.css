@@ -120,7 +120,7 @@ body {
 .field label { display: block; font-size: 13.5px; font-weight: 500; margin-bottom: 6px; }
 .field small { display: block; color: var(--ink-faint); font-size: 12.5px; margin-top: 5px; }
 
-input[type="text"], input[type="number"] {
+input[type="text"], input[type="number"], input[type="password"], textarea {
   width: 100%;
   font: 400 14.5px var(--sans);
   padding: 9px 11px;
@@ -129,7 +129,16 @@ input[type="text"], input[type="number"] {
   border-radius: 2px;
 }
 
-input:focus, select:focus { border-color: var(--teal); }
+textarea {
+  /* Inputs get their line-height from the shorthand above; a textarea needs
+     it spelled out or the wrapped lines sit too tight. */
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 76px;
+  display: block;   /* kills the inline-element descender gap under the box */
+}
+
+input:focus, select:focus, textarea:focus { border-color: var(--teal); }
 
 select {
   width: 100%;

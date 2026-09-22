@@ -18,6 +18,7 @@ signature check outcome.
 """
 
 import os
+import secrets
 import time
 
 from flask import current_app, jsonify
@@ -40,7 +41,11 @@ def save_upload(file_storage, allowed_ext):
     if ext not in allowed_ext:
         return None, f"{ext or 'That file'} is not supported. Use {', '.join(allowed_ext)}."
 
-    path = os.path.join(current_app.config["UPLOAD_DIR"], f"{int(time.time())}-{name}")
+    # Random suffix as well as the timestamp: two uploads of the same filename
+    # within one second would otherwise overwrite each other.
+    path = os.path.join(
+        current_app.config["UPLOAD_DIR"], f"{int(time.time())}-{secrets.token_hex(4)}-{name}"
+    )
     file_storage.save(path)
     return path, None
 
