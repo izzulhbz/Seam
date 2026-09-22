@@ -41,8 +41,10 @@
 
       <div class="field">
         <label for="p-meta">Metadata</label>
-        <input type="text" id="p-meta" name="metadata" placeholder="Operator, device, release reference">
-        <small>Team-defined. Stored alongside the timestamp and nonce.</small>
+        <input type="text" id="p-meta" name="metadata"
+               value="Group P6-3. Haidar, Izzul, Lutfi, Megan, Mikhail, Uwais"
+               placeholder="Operator, device, release reference">
+        <small>Team-defined. Stored alongside the timestamp and nonce. Edit or clear it as you like.</small>
       </div>
 
       <div class="field">
@@ -67,16 +69,31 @@
       </div>
 
       <div class="field">
+        <label for="p-depth">LSB depth <span class="stepref">step 5</span></label>
+        <select id="p-depth" name="lsb_count">
+          <option value="1">1 bit per channel &mdash; least visible</option>
+          <option value="2" selected>2 bits per channel</option>
+          <option value="3">3 bits per channel</option>
+          <option value="4">4 bits per channel</option>
+          <option value="5">5 bits per channel</option>
+          <option value="6">6 bits per channel</option>
+          <option value="7">7 bits per channel</option>
+          <option value="8">8 bits per channel &mdash; highest capacity, most visible</option>
+        </select>
+        <small>Each pixel carries three times this many bits, one run per colour channel. Fixed for this file the moment you protect it. Verification reads it back from the bootstrap block.</small>
+      </div>
+
+      <div class="field">
         <label for="p-mode">Start location <span class="stepref">step 5</span></label>
         <select id="p-mode" name="location_mode" data-mode>
-          <option value="derived">Derive it from the media ID</option>
-          <option value="manual">Enter an offset</option>
+          <option value="derived">Derive it from the passphrase and media ID</option>
+          <option value="manual">Enter a start pixel</option>
         </select>
-        <small>A derived offset leaves no pointer to the payload inside the file.</small>
+        <small>A derived start is unguessable without the passphrase and media ID. The pixel order is keyed either way.</small>
       </div>
 
       <div class="field" data-offset-field hidden>
-        <label for="p-offset">Offset (channel value index)</label>
+        <label for="p-offset">Start pixel (0-based, past the reserved bootstrap pixels)</label>
         <input type="number" id="p-offset" name="start_offset" min="0" value="0">
       </div>
 

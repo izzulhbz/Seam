@@ -12,6 +12,7 @@ from PIL import Image
 from app.core import hashing as hs
 from app.core import lsb_image as li
 from app.core import payload as pl
+from app.core import placement as pm
 from app.core import record as rc
 from app.core import cryptography as cg
 from app.core.verify_bridge import (
@@ -50,7 +51,12 @@ def protect():
     mode = request.form.get("location_mode", "derived")
     offset = request.form.get("start_offset", type=int) or 0
     passphrase = request.form.get("passphrase", "").strip() or DEFAULT_PASSPHRASE
-    depth = request.form.get("lsb_count", type=int) or 2
+    # `or 2` would turn an explicit 0 into 2 and silently embed at the wrong
+    # depth, so absent and invalid are kept apart.
+    requested_depth = request.form.get("lsb_count", type=int)
+    depth = 2 if requested_depth is None else requested_depth
+    if not 1 <= depth <= 8:
+        return error("LSB depth must be from 1 through 8.")
 
     # Step 4: the signing key. An uploaded key is read in memory and never
     # saved; with none supplied we fall back to the demo key and say so, rather
@@ -78,6 +84,8 @@ def protect():
         with Image.open(path) as img:
             units = rgb_planes(img)
             width = img.width
+            pixel_count = img.width * img.height
+            capacity = li.capacity_bits(img, depth)
 
         # Step 2: Canonical hash of cover object
         cover_hash = hs.canonical_hash(units, depth)
@@ -97,13 +105,29 @@ def protect():
         keys = rc.derive_keys(passphrase, media_id)
         sealed_record = rc.seal(payload_bytes, keys, priv_pem, encrypt_body=False)
 
-        # Step 5: Start location resolution
-        if mode == "manual" and offset >= li.RESERVED_PIXELS:
-            x = offset % width
-            y = offset // width
+        # Step 5: start location. Derived mode mirrors the audio lane - the
+        # start pixel comes from k_loc, so it moves with the passphrase, media
+        # ID, capacity and depth instead of sitting at a fixed pixel. Manual
+        # mode takes an absolute pixel index, which is what verify reads back.
+        usable_pixels = pixel_count - li.RESERVED_PIXELS
+        if usable_pixels <= 0:
+            return error("Image is too small to hold a payload past the reserved pixels.")
+
+        if mode == "manual":
+            if not li.RESERVED_PIXELS <= offset < pixel_count:
+                return error(
+                    f"Start pixel must be from {li.RESERVED_PIXELS} through {pixel_count - 1}."
+                )
+            start_index = offset
+            location_note = f"operator-chosen pixel {offset}"
         else:
-            x = 10
-            y = 3
+            start_index = li.RESERVED_PIXELS + pm.derive_start_slot(
+                keys.k_loc, capacity, depth, usable_pixels
+            )
+            location_note = "derived from passphrase and media ID"
+
+        x = start_index % width
+        y = start_index // width
 
         li.embed(
             image_path=path,
@@ -123,7 +147,9 @@ def protect():
             {"id": "sign", "status": "done",
              "detail": f"Signed with ECDSA P-256 {key_source} [{signer_fp}]. "
                        f"Verify with the matching public key."},
-            {"id": "embed", "status": "done", "detail": f"Embedded from pixel ({x}, {y}) at {depth} LSB/channel."},
+            {"id": "embed", "status": "done",
+             "detail": f"Embedded from pixel ({x}, {y}) [index {start_index}, {location_note}] "
+                       f"at {depth} LSB/channel; {capacity // 8} bytes of capacity."},
             {"id": "output", "status": "done", "detail": f"Stego PNG ready ({out_filename})."},
         ]
 
