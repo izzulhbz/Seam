@@ -1,29 +1,35 @@
 """Key derivation and the on-carrier record format.
 
-A record is a fixed 24-byte header, then the body, then a 64-byte signature:
+A record is a fixed 10-byte header, then the body, then a 64-byte signature:
 
     offset  size  field
     0       4     MAGIC        first 4 bytes of k_mag
-    4       1     VERSION      1
-    5       1     FLAGS        bit 0 = encrypted
-    6       4     BODY_LEN     length of stored_body
-    10      2     SIG_LEN      64
-    12      12    IV           random when encrypted, zeroed when not
-    24      N     stored_body  ciphertext||tag, or canonical payload JSON
-    24+N    64    signature
+    4       4     BODY_LEN     length of stored_body
+    8       2     SIG_LEN      64
+    10      N     stored_body  ciphertext
+    10+N    64    signature
 
-There is one header layout, always 24 bytes, whether or not the body is
-encrypted. A second shorter layout for the plaintext case would save 13 bytes
-and buy two code paths to get wrong.
+Ten bytes, three fields. The body is ALWAYS encrypted, so there is no flag
+saying whether it is, and no IV, because encryption is deterministic - see
+cryptography.encrypt() for the limitation that accepts.
+
+NO VERSION FIELD
+----------------
+Removed for simplicity. The cost is that a future change to this layout cannot
+be detected: an old record read by new code would be parsed with the wrong
+field offsets and produce nonsense rather than a clean "unsupported version"
+error. In practice MAGIC catches most of it - a layout change usually shifts
+the body enough to fail the signature - but the failure is confusing rather
+than informative. If this format ever changes again, put a version byte back
+before shipping.
 
 WHAT THE SIGNATURE COVERS
 -------------------------
 The signature is over `header || stored_body`, not over the body alone. This
 deviates from the original written spec, deliberately. With only the body
-signed, every header field is unauthenticated: an attacker could clear the
-FLAGS encrypted bit on an encrypted record and the signature would still
-verify, leaving the verifier to hand raw ciphertext to the JSON parser. Adding
-the 24 header bytes to the signed input costs nothing and closes that.
+signed, BODY_LEN and SIG_LEN would be unauthenticated and an attacker could
+change how much of the record a verifier reads. Adding the 10 header bytes to
+the signed input costs nothing and closes that.
 
 SIG_LEN is written before signing and is always 64, so including it in the
 signed bytes is not circular - the value never depends on the signature.
@@ -39,7 +45,7 @@ import hmac
 import struct
 
 from . import payload as payload_module
-from .cryptography import IV_LEN, SIGNATURE_LEN, decrypt, encrypt, sign, verify
+from .cryptography import SIGNATURE_LEN, decrypt, encrypt, sign, verify
 from .placement import (
     LABEL_ENCRYPTION,
     LABEL_LOCATION,
@@ -48,12 +54,9 @@ from .placement import (
     subkey,
 )
 
-HEADER_STRUCT = struct.Struct(">4sBBIH12s")
-HEADER_LEN = HEADER_STRUCT.size          # 24
+HEADER_STRUCT = struct.Struct(">4sIH")
+HEADER_LEN = HEADER_STRUCT.size          # 10
 MAGIC_LEN = 4
-FORMAT_VERSION = 1
-FLAG_ENCRYPTED = 0b1
-ZERO_IV = b"\x00" * IV_LEN
 
 SEED_BYTES = 32
 
@@ -121,23 +124,14 @@ def derive_keys(passphrase, media_id):
 
 # framing
 
-def build_header(keys, *, body_len, encrypted, iv):
+def build_header(keys, *, body_len):
     if not 0 <= body_len <= 0xFFFFFFFF:
         raise ValueError("Body length exceeds the 32-bit header field.")
-    if len(iv) != IV_LEN:
-        raise ValueError(f"IV must be exactly {IV_LEN} bytes.")
-    return HEADER_STRUCT.pack(
-        keys.magic,
-        FORMAT_VERSION,
-        FLAG_ENCRYPTED if encrypted else 0,
-        body_len,
-        SIGNATURE_LEN,
-        iv,
-    )
+    return HEADER_STRUCT.pack(keys.magic, body_len, SIGNATURE_LEN)
 
 
 def parse_header(header_bytes, keys):
-    """First of two passes: read the 24-byte header to learn the record's size.
+    """First of two passes: read the 10-byte header to learn the record's size.
 
     Raises WrongStartLocation when the magic does not match, which is what a
     wrong passphrase, a wrong media ID or a wrong derived offset all look like
@@ -146,25 +140,16 @@ def parse_header(header_bytes, keys):
     if not isinstance(header_bytes, (bytes, bytearray)) or len(header_bytes) != HEADER_LEN:
         raise RecordError(f"Header must be exactly {HEADER_LEN} bytes.")
 
-    magic, version, flags, body_len, sig_len, iv = HEADER_STRUCT.unpack(bytes(header_bytes))
+    magic, body_len, sig_len = HEADER_STRUCT.unpack(bytes(header_bytes))
     if not hmac.compare_digest(magic, keys.magic):
         raise WrongStartLocation("No record found at the derived location.")
-    if version != FORMAT_VERSION:
-        raise RecordError(f"Unsupported record version {version}.")
     if sig_len != SIGNATURE_LEN:
         raise RecordError(f"Signature length must be {SIGNATURE_LEN}, got {sig_len}.")
-    if flags & ~FLAG_ENCRYPTED:
-        raise RecordError("Unknown flag bits set in the record header.")
-
-    encrypted = bool(flags & FLAG_ENCRYPTED)
-    if not encrypted and iv != ZERO_IV:
-        raise RecordError("IV must be zeroed on an unencrypted record.")
 
     return {
-        "encrypted": encrypted,
+        "encrypted": True,          # always, since there is no flag to say otherwise
         "body_len": body_len,
         "sig_len": sig_len,
-        "iv": iv,
         "total_len": HEADER_LEN + body_len + sig_len,
     }
 
@@ -176,22 +161,18 @@ def record_length(header_info):
 
 # sealing and opening
 
-def seal(body, keys, private_pem, *, encrypt_body=False):
-    """Frame, optionally encrypt, and sign. Returns the bytes to embed.
+def seal(body, keys, private_pem):
+    """Encrypt, frame and sign. Returns the bytes to embed.
 
+    The body is always encrypted - there is no option and no flag.
     Encrypt-then-sign: the signature covers the ciphertext, so a verifier
     rejects a forged record without ever attempting to decrypt it.
     """
     if not isinstance(body, (bytes, bytearray)):
         raise ValueError("Body must be bytes; serialise the payload first.")
-    body = bytes(body)
 
-    if encrypt_body:
-        iv, stored_body = encrypt(keys.k_enc, body)
-    else:
-        iv, stored_body = ZERO_IV, body
-
-    header = build_header(keys, body_len=len(stored_body), encrypted=encrypt_body, iv=iv)
+    stored_body = encrypt(keys.k_enc, bytes(body))
+    header = build_header(keys, body_len=len(stored_body))
     signature = sign(private_pem, header + stored_body)
     return header + stored_body + signature
 
@@ -219,15 +200,11 @@ def open_record(record_bytes, keys, public_pem):
     if not verify(public_pem, header + stored_body, signature):
         raise SignatureInvalid("Signature does not match this record and key.")
 
-    if not info["encrypted"]:
-        return stored_body, info
-
-    try:
-        # Signature passed, so the record is genuine. A GCM tag failure now
-        # means the ciphertext was altered after signing.
-        return decrypt(keys.k_enc, info["iv"], stored_body), info
-    except ValueError as exc:
-        raise Tampered("Encrypted body failed its authentication tag.") from exc
+    # The signature above is what guarantees this ciphertext is unmodified.
+    # AES-256-CTR carries no tag, so decrypt() cannot detect tampering itself -
+    # which is exactly why the signature check must stay ahead of this line.
+    # A modified body never reaches here; it fails as SignatureInvalid.
+    return decrypt(keys.k_enc, stored_body), info
 
 
 def open_payload(record_bytes, keys, public_pem):
