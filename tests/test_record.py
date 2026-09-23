@@ -91,33 +91,29 @@ def test_derivation_rejects_a_bad_media_id(bad):
 
 # framing
 
-def test_header_is_24_bytes(keys):
-    assert rc.HEADER_LEN == 24
-    assert len(rc.build_header(keys, body_len=10, encrypted=False, iv=rc.ZERO_IV)) == 24
+def test_header_is_10_bytes(keys):
+    # MAGIC, BODY_LEN, SIG_LEN. No VERSION, no FLAGS, no IV.
+    assert rc.HEADER_LEN == 10
+    assert len(rc.build_header(keys, body_len=10)) == 10
 
 
 def test_header_layout_matches_the_documented_offsets(keys):
-    header = rc.build_header(keys, body_len=0x11223344, encrypted=True, iv=b"\x09" * 12)
+    header = rc.build_header(keys, body_len=0x11223344)
     assert header[0:4] == keys.magic
-    assert header[4] == rc.FORMAT_VERSION
-    assert header[5] == rc.FLAG_ENCRYPTED
-    assert header[6:10] == b"\x11\x22\x33\x44"
-    assert header[10:12] == b"\x00\x40"          # SIG_LEN == 64
-    assert header[12:24] == b"\x09" * 12
+    assert header[4:8] == bytes([0x11, 0x22, 0x33, 0x44])  # BODY_LEN
+    assert header[8:10] == bytes([0x00, 0x40])             # SIG_LEN == 64
+    assert len(header) == 10                     # nothing follows
 
 
-def test_unencrypted_header_zeroes_the_iv(keys):
-    header = rc.build_header(keys, body_len=10, encrypted=False, iv=rc.ZERO_IV)
-    assert header[12:24] == rc.ZERO_IV
 
 
 def test_header_round_trips(keys):
-    header = rc.build_header(keys, body_len=99, encrypted=False, iv=rc.ZERO_IV)
+    header = rc.build_header(keys, body_len=99)
     info = rc.parse_header(header, keys)
     assert info["body_len"] == 99
-    assert info["encrypted"] is False
+    assert info["encrypted"] is True
     assert info["sig_len"] == 64
-    assert info["total_len"] == 24 + 99 + 64
+    assert info["total_len"] == 10 + 99 + 64
 
 
 def test_parse_header_rejects_a_wrong_length(keys):
@@ -125,47 +121,27 @@ def test_parse_header_rejects_a_wrong_length(keys):
         rc.parse_header(b"\x00" * 23, keys)
 
 
-def test_parse_header_rejects_an_unknown_version(keys):
-    header = bytearray(rc.build_header(keys, body_len=1, encrypted=False, iv=rc.ZERO_IV))
-    header[4] = 99
-    with pytest.raises(rc.RecordError):
-        rc.parse_header(bytes(header), keys)
 
 
-def test_parse_header_rejects_unknown_flag_bits(keys):
-    header = bytearray(rc.build_header(keys, body_len=1, encrypted=False, iv=rc.ZERO_IV))
-    header[5] = 0b1010
-    with pytest.raises(rc.RecordError):
-        rc.parse_header(bytes(header), keys)
-
-
-def test_parse_header_rejects_a_nonzero_iv_when_unencrypted(keys):
-    header = bytearray(rc.build_header(keys, body_len=1, encrypted=False, iv=rc.ZERO_IV))
-    header[12] = 1
-    with pytest.raises(rc.RecordError):
-        rc.parse_header(bytes(header), keys)
 
 
 def test_build_header_rejects_an_oversized_body(keys):
     with pytest.raises(ValueError):
-        rc.build_header(keys, body_len=2**32, encrypted=False, iv=rc.ZERO_IV)
+        rc.build_header(keys, body_len=2**32)
 
 
-def test_build_header_rejects_a_wrong_length_iv(keys):
-    with pytest.raises(ValueError):
-        rc.build_header(keys, body_len=1, encrypted=True, iv=b"\x00" * 11)
 
 
-# seal / open, unencrypted
+# seal / open
 
-def test_plaintext_record_round_trips(keys, keypair):
+def test_record_round_trips(keys, keypair):
     record = rc.seal(BODY, keys, keypair[0])
     body, info = rc.open_record(record, keys, keypair[1])
     assert body == BODY
-    assert info["encrypted"] is False
+    assert info["encrypted"] is True
 
 
-def test_plaintext_record_has_the_expected_total_length(keys, keypair):
+def test_record_has_the_expected_total_length(keys, keypair):
     record = rc.seal(BODY, keys, keypair[0])
     assert len(record) == rc.HEADER_LEN + len(BODY) + 64
 
@@ -183,28 +159,45 @@ def test_seal_rejects_a_non_bytes_body(keys, keypair):
 # seal / open, encrypted
 
 def test_encrypted_record_round_trips(keys, keypair):
-    record = rc.seal(BODY, keys, keypair[0], encrypt_body=True)
+    record = rc.seal(BODY, keys, keypair[0])
     body, info = rc.open_record(record, keys, keypair[1])
     assert body == BODY
     assert info["encrypted"] is True
 
 
 def test_encrypted_record_does_not_leak_the_plaintext(keys, keypair):
-    record = rc.seal(BODY, keys, keypair[0], encrypt_body=True)
+    record = rc.seal(BODY, keys, keypair[0])
     assert BODY not in record
     assert b"hello" not in record
 
 
-def test_encrypted_record_carries_a_fresh_iv(keys, keypair):
-    first = rc.seal(BODY, keys, keypair[0], encrypt_body=True)
-    second = rc.seal(BODY, keys, keypair[0], encrypt_body=True)
-    assert first[12:24] != second[12:24]
-    assert first != second
 
 
-def test_encrypted_body_is_tag_length_longer(keys, keypair):
-    record = rc.seal(BODY, keys, keypair[0], encrypt_body=True)
-    assert rc.parse_header(record[:24], keys)["body_len"] == len(BODY) + cg.TAG_LEN
+def test_encrypted_body_is_the_same_length_as_the_plaintext(keys, keypair):
+    # CTR is a stream mode and there is no tag, so encrypting adds nothing.
+    record = rc.seal(BODY, keys, keypair[0])
+    assert rc.parse_header(record[:rc.HEADER_LEN], keys)["body_len"] == len(BODY)
+
+
+def test_encryption_is_deterministic_for_one_key(keys, keypair):
+    # The accepted limitation: no IV means the same key and the same plaintext
+    # always give the same ciphertext. The payload nonce is what keeps real
+    # records apart, since it makes the plaintext differ every time.
+    first = rc.seal(BODY, keys, keypair[0])
+    second = rc.seal(BODY, keys, keypair[0])
+    body_len = rc.parse_header(first[:rc.HEADER_LEN], keys)["body_len"]
+    body_of = lambda r: r[rc.HEADER_LEN:rc.HEADER_LEN + body_len]
+    assert body_of(first) == body_of(second)
+
+
+def test_a_different_media_id_gives_a_different_ciphertext(keypair):
+    # k_enc is salted with the media ID, so two releases never share a
+    # keystream even with the same passphrase.
+    a = rc.derive_keys("pw", "release-A")
+    b = rc.derive_keys("pw", "release-B")
+    ra = rc.seal(BODY, a, keypair[0])
+    rb = rc.seal(BODY, b, keypair[0])
+    assert ra[rc.HEADER_LEN:-64] != rb[rc.HEADER_LEN:-64]
 
 
 # verdict: wrong start location
@@ -254,15 +247,6 @@ def test_wrong_public_key_fails_the_signature(keys, keypair):
         rc.open_record(record, keys, cg.generate_keypair()[1])
 
 
-def test_signature_covers_the_header_not_just_the_body(keys, keypair):
-    # The deviation from the original spec. Clearing the encrypted flag on a
-    # sealed record must not survive signature checking - otherwise a verifier
-    # would hand raw ciphertext to the JSON parser.
-    record = bytearray(rc.seal(BODY, keys, keypair[0], encrypt_body=True))
-    record[5] = 0
-    record[12:24] = rc.ZERO_IV
-    with pytest.raises(rc.SignatureInvalid):
-        rc.open_record(bytes(record), keys, keypair[1])
 
 
 def test_flipping_the_declared_body_length_fails_the_signature(keys, keypair):
@@ -272,27 +256,49 @@ def test_flipping_the_declared_body_length_fails_the_signature(keys, keypair):
         rc.open_record(bytes(record), keys, keypair[1])
 
 
-# verdict: tampered
+# integrity of the ciphertext now rests on the signature
+#
+# AES-256-CTR carries no tag, so a modified ciphertext is caught by the
+# signature over header || stored_body rather than by decryption. These tests
+# pin that, and pin the ordering it depends on.
 
-def test_altered_ciphertext_is_tampered_not_signature_invalid(keys, keypair):
-    # Re-sign the altered ciphertext: the signature is genuine, so the record
-    # reaches the GCM check, and the tag is what catches it.
-    record = bytearray(rc.seal(BODY, keys, keypair[0], encrypt_body=True))
-    body_end = rc.HEADER_LEN + len(BODY) + cg.TAG_LEN
+def test_altered_ciphertext_fails_the_signature(keys, keypair):
+    record = bytearray(rc.seal(BODY, keys, keypair[0]))
     record[rc.HEADER_LEN] ^= 1
-    resigned = bytes(record[:body_end]) + cg.sign(keypair[0], bytes(record[:body_end]))
-    with pytest.raises(rc.Tampered):
-        rc.open_record(resigned, keys, keypair[1])
+    with pytest.raises(rc.SignatureInvalid):
+        rc.open_record(bytes(record), keys, keypair[1])
 
 
-def test_tampered_carries_its_verdict_text(keys, keypair):
-    record = bytearray(rc.seal(BODY, keys, keypair[0], encrypt_body=True))
-    body_end = rc.HEADER_LEN + len(BODY) + cg.TAG_LEN
-    record[rc.HEADER_LEN] ^= 1
-    resigned = bytes(record[:body_end]) + cg.sign(keypair[0], bytes(record[:body_end]))
+def test_every_ciphertext_byte_is_covered_by_the_signature(keys, keypair):
+    # Not just the first byte - flipping any position must be caught.
+    sealed = rc.seal(BODY, keys, keypair[0])
+    body_len = rc.parse_header(sealed[:rc.HEADER_LEN], keys)["body_len"]
+    for offset in (0, body_len // 2, body_len - 1):
+        record = bytearray(sealed)
+        record[rc.HEADER_LEN + offset] ^= 1
+        with pytest.raises(rc.SignatureInvalid):
+            rc.open_record(bytes(record), keys, keypair[1])
+
+
+def test_signature_is_checked_before_decryption(keys, keypair):
+    # The load-bearing invariant. decrypt() cannot detect tampering, so if
+    # open_record() ever decrypted first, a forged record would be decrypted
+    # and parsed before anyone noticed. Signed with the wrong key, so the
+    # ciphertext must never be touched.
+    header = rc.build_header(keys, body_len=32)
+    forged = header + bytes([0xCC]) * 32
+    forged += cg.sign(cg.generate_keypair()[0], forged)
+    with pytest.raises(rc.SignatureInvalid):
+        rc.open_record(forged, keys, keypair[1])
+
+
+def test_tampered_still_reports_a_signed_but_malformed_payload(keys, keypair):
+    # Tampered is still reachable - just from the payload check now, not a tag.
+    record = rc.seal(b"not json at all", keys, keypair[0])
     with pytest.raises(rc.Tampered) as caught:
-        rc.open_record(resigned, keys, keypair[1])
+        rc.open_payload(record, keys, keypair[1])
     assert caught.value.verdict == "Tampered"
+
 
 
 def test_truncated_record_is_reported(keys, keypair):
@@ -306,7 +312,7 @@ def test_truncated_record_is_reported(keys, keypair):
 def test_forged_encrypted_record_is_rejected_without_decrypting(keys, keypair):
     # Signed with the wrong key: rejected at the signature, so the ciphertext
     # is never touched.
-    header = rc.build_header(keys, body_len=32, encrypted=True, iv=b"\x01" * 12)
+    header = rc.build_header(keys, body_len=32)
     forged = header + b"\xcc" * 32 + cg.sign(cg.generate_keypair()[0], header + b"\xcc" * 32)
     with pytest.raises(rc.SignatureInvalid):
         rc.open_record(forged, keys, keypair[1])
@@ -320,12 +326,12 @@ def test_full_payload_round_trip_plaintext(keys, keypair):
     record = rc.seal(pl.serialise(made), keys, keypair[0])
     recovered, info = rc.open_payload(record, keys, keypair[1])
     assert recovered == made
-    assert info["encrypted"] is False
+    assert info["encrypted"] is True
 
 
 def test_full_payload_round_trip_encrypted(keys, keypair):
     made = pl.build("confidential", "release-2026-034", "audio", "b" * 64, 2)
-    record = rc.seal(pl.serialise(made), keys, keypair[0], encrypt_body=True)
+    record = rc.seal(pl.serialise(made), keys, keypair[0])
     recovered, info = rc.open_payload(record, keys, keypair[1])
     assert recovered == made
     assert info["encrypted"] is True

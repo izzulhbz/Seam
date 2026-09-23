@@ -1,4 +1,4 @@
-# ECDSA P-256 signing, plus AES-256-GCM for the confidential payload.
+# ECDSA P-256 signing, plus AES-256-CTR for the confidential payload.
 
 # Uses pycryptodome, which imports as `Crypto`. There is no name clash with this
 # module, because `import Crypto` and `from . import cryptography` resolve to
@@ -16,8 +16,13 @@ from Crypto.Random import get_random_bytes
 
 CURVE = "P-256"
 SIGNATURE_LEN = 64
-IV_LEN = 12
-TAG_LEN = 16
+# No per-message IV: CTR runs with an all-zero counter block, so encryption is
+# deterministic. See encrypt() for the limitation this accepts.
+EMPTY_NONCE = b""
+# No authentication tag: AES-256-CTR carries none, and the record's signature
+# over header || ciphertext provides the integrity a GCM tag would have.
+# Kept at 0 so anything still reading it computes the right lengths.
+TAG_LEN = 0
 
 
 # -keypairs
@@ -74,26 +79,51 @@ def verify(public_pem: bytes, message: bytes, signature: bytes) -> bool:
 
 # encryption
 
-def encrypt(key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
-    # AES-256-GCM. Returns (iv, ciphertext_plus_tag).
+def encrypt(key: bytes, plaintext: bytes) -> bytes:
+    """AES-256-CTR with no per-message IV. Returns the ciphertext, which is the
+    same length as the plaintext.
 
-    # The IV is generated fresh every call. Reusing an IV with the same key
-    # breaks GCM badly, so never let a caller supply one.
-    
-    iv = get_random_bytes(IV_LEN)
-    cipher = AES.new(key, AES.MODE_GCM, nonce=iv)
-    ciphertext, tag = cipher.encrypt_and_digest(plaintext)
-    return iv, ciphertext + tag
+    KNOWN LIMITATION - STATE THIS IN THE REPORT
+    -------------------------------------------
+    There is no IV, so encryption is deterministic: the same key always
+    produces the same keystream. That is a real weakness, accepted knowingly
+    to keep the design explainable.
+
+    The consequence: if two records are encrypted under the same k_enc - which
+    means the same passphrase AND the same media ID - then XOR-ing the two
+    ciphertexts together cancels the keystream and yields the XOR of the two
+    plaintexts. Anyone holding both files, who knows or can guess one payload,
+    recovers the other. The key itself never leaks.
+
+    What limits the damage here:
+      * k_enc is salted with the media ID, so two different releases already
+        use different keys and cannot be compared this way at all.
+      * The payload carries a random nonce, so identical messages still
+        produce different ciphertexts - an observer cannot simply spot that
+        two files match.
+      * The exposure is only between records sharing one passphrase AND one
+        media ID.
+
+    The standard fix is a random 12-byte IV stored in the header. It was
+    removed deliberately; if confidentiality between same-key records ever
+    matters, put it back.
+
+    NO AUTHENTICATION TAG EITHER
+    ----------------------------
+    GCM would append a 16-byte tag detecting a modified ciphertext. We carry
+    none, because the record's ECDSA signature covers header || ciphertext and
+    already provides that. So this function performs NO integrity check of its
+    own, and the caller MUST verify the signature before decrypting. See
+    record.open_record(), which does exactly that and must keep doing so.
+    """
+    return AES.new(key, AES.MODE_CTR, nonce=EMPTY_NONCE).encrypt(plaintext)
 
 
-def decrypt(key: bytes, iv: bytes, stored: bytes) -> bytes:
-    # Reverse of encrypt. Raises ValueError if the tag does not match.
+def decrypt(key: bytes, stored: bytes) -> bytes:
+    """Reverse of encrypt().
 
-    # A tag failure means the ciphertext was altered. Callers map that to the
-    # Tampered verdict.
-    
-    if len(stored) < TAG_LEN:
-        raise ValueError("stored body too short to contain a tag")
-    ciphertext, tag = stored[:-TAG_LEN], stored[-TAG_LEN:]
-    cipher = AES.new(key, AES.MODE_GCM, nonce=iv)
-    return cipher.decrypt_and_verify(ciphertext, tag)
+    Performs no authenticity check - there is no tag to check. A wrong key or
+    a modified ciphertext yields garbage rather than an error, so the caller
+    must have verified the record's signature before calling this.
+    """
+    return AES.new(key, AES.MODE_CTR, nonce=EMPTY_NONCE).decrypt(stored)
