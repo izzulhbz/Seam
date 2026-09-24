@@ -35,7 +35,7 @@ def make_protected_image(cover_path, out_path, message, media_id, passphrase, pr
     payload_bytes = pl.serialise(payload_dict)
 
     keys = rc.derive_keys(passphrase, media_id)
-    sealed_record = rc.seal(payload_bytes, keys, private_pem, encrypt_body=False)
+    sealed_record = rc.seal(payload_bytes, keys, private_pem)
 
     li.embed(
         str(cover_path),
@@ -164,7 +164,7 @@ def make_protected_audio(cover_path, out_path, message, media_id, passphrase, pr
     payload_bytes = pl.serialise(payload_dict)
 
     keys = rc.derive_keys(passphrase, media_id)
-    sealed_record = rc.seal(payload_bytes, keys, private_pem, encrypt_body=False)
+    sealed_record = rc.seal(payload_bytes, keys, private_pem)
 
     la.embed(
         audio_path=cover_path,

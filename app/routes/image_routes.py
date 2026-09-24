@@ -103,7 +103,7 @@ def protect():
 
         # Step 4: Seal and sign record envelope
         keys = rc.derive_keys(passphrase, media_id)
-        sealed_record = rc.seal(payload_bytes, keys, priv_pem, encrypt_body=False)
+        sealed_record = rc.seal(payload_bytes, keys, priv_pem)
 
         # Step 5: start location. Derived mode mirrors the audio lane - the
         # start pixel comes from k_loc, so it moves with the passphrase, media

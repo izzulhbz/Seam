@@ -94,71 +94,86 @@ def test_verify_returns_false_for_malformed_signature(bad, keypair):
 
 
 # encryption
+#
+# AES-256-CTR with no IV and no tag. Two deliberate limitations are pinned
+# here so neither can be lost by accident:
+#   1. encryption is deterministic - same key, same plaintext, same ciphertext
+#   2. decrypt() performs no integrity check of its own
 
 def test_encrypt_round_trips():
     key = os.urandom(32)
-    iv, stored = cg.encrypt(key, MESSAGE)
-    assert cg.decrypt(key, iv, stored) == MESSAGE
+    assert cg.decrypt(key, cg.encrypt(key, MESSAGE)) == MESSAGE
 
 
-def test_encrypt_returns_twelve_byte_iv_and_appends_tag():
-    iv, stored = cg.encrypt(os.urandom(32), MESSAGE)
-    assert len(iv) == cg.IV_LEN == 12
-    assert len(stored) == len(MESSAGE) + cg.TAG_LEN
+def test_ciphertext_is_the_same_length_as_the_plaintext():
+    # A stream mode with no tag appended.
+    assert len(cg.encrypt(os.urandom(32), MESSAGE)) == len(MESSAGE)
+    assert cg.TAG_LEN == 0
 
 
 def test_ciphertext_does_not_leak_plaintext():
-    _, stored = cg.encrypt(os.urandom(32), MESSAGE)
-    assert MESSAGE not in stored
+    assert MESSAGE not in cg.encrypt(os.urandom(32), MESSAGE)
 
 
-def test_iv_is_fresh_every_call():
-    # Reusing an IV under one key breaks GCM, so callers must not supply one.
+def test_any_length_round_trips():
     key = os.urandom(32)
-    assert cg.encrypt(key, MESSAGE)[0] != cg.encrypt(key, MESSAGE)[0]
+    for size in (0, 1, 15, 16, 17, 1000):
+        data = os.urandom(size)
+        assert cg.decrypt(key, cg.encrypt(key, data)) == data
 
 
-def test_decrypt_rejects_tampered_ciphertext():
+def test_different_keys_give_different_ciphertexts():
+    assert cg.encrypt(os.urandom(32), MESSAGE) != cg.encrypt(os.urandom(32), MESSAGE)
+
+
+# limitation 1: deterministic
+
+def test_encryption_is_deterministic():
+    # No IV, so this is expected. The payload nonce is what keeps real records
+    # apart, by making the plaintext differ every time.
     key = os.urandom(32)
-    iv, stored = cg.encrypt(key, MESSAGE)
-    tampered = bytearray(stored)
-    tampered[0] ^= 1
-    with pytest.raises(ValueError):
-        cg.decrypt(key, iv, bytes(tampered))
+    assert cg.encrypt(key, MESSAGE) == cg.encrypt(key, MESSAGE)
 
 
-def test_decrypt_rejects_tampered_tag():
+def test_two_messages_under_one_key_share_a_keystream():
+    # The cost of dropping the IV, stated explicitly. XOR-ing two ciphertexts
+    # cancels the keystream and leaves the XOR of the plaintexts. Documented
+    # in cryptography.encrypt() and in the report's limitations section.
     key = os.urandom(32)
-    iv, stored = cg.encrypt(key, MESSAGE)
-    tampered = bytearray(stored)
-    tampered[-1] ^= 1
-    with pytest.raises(ValueError):
-        cg.decrypt(key, iv, bytes(tampered))
+    p1, p2 = b"attack at dawn!!", b"retreat at ten!!"
+    c1, c2 = cg.encrypt(key, p1), cg.encrypt(key, p2)
+    assert bytes(a ^ b for a, b in zip(c1, c2)) == bytes(a ^ b for a, b in zip(p1, p2))
 
 
-def test_decrypt_rejects_wrong_key():
-    iv, stored = cg.encrypt(os.urandom(32), MESSAGE)
-    with pytest.raises(ValueError):
-        cg.decrypt(os.urandom(32), iv, stored)
+def test_a_different_key_prevents_that_comparison():
+    # Which is why k_enc is salted with the media ID: two releases never share
+    # a keystream, even under one passphrase.
+    p1, p2 = b"attack at dawn!!", b"retreat at ten!!"
+    c1 = cg.encrypt(os.urandom(32), p1)
+    c2 = cg.encrypt(os.urandom(32), p2)
+    assert bytes(a ^ b for a, b in zip(c1, c2)) != bytes(a ^ b for a, b in zip(p1, p2))
 
 
-def test_decrypt_rejects_wrong_iv():
+# limitation 2: unauthenticated
+
+def test_decrypt_does_not_detect_a_modified_ciphertext():
     key = os.urandom(32)
-    _, stored = cg.encrypt(key, MESSAGE)
-    with pytest.raises(ValueError):
-        cg.decrypt(key, os.urandom(12), stored)
+    stored = bytearray(cg.encrypt(key, MESSAGE))
+    stored[0] ^= 1
+    out = cg.decrypt(key, bytes(stored))
+    assert out != MESSAGE            # corrupted
+    assert len(out) == len(MESSAGE)  # but no error raised
 
 
-def test_decrypt_rejects_body_too_short_for_a_tag():
-    with pytest.raises(ValueError):
-        cg.decrypt(os.urandom(32), os.urandom(12), b"\x00" * 4)
+def test_decrypt_with_the_wrong_key_returns_garbage_not_an_error():
+    assert cg.decrypt(os.urandom(32), cg.encrypt(os.urandom(32), MESSAGE)) != MESSAGE
 
 
 def test_sign_then_encrypt_order_lets_verifier_check_before_decrypting(keypair):
-    # The record signs stored_body (ciphertext||tag), so a forged record is
-    # rejected without ever touching the ciphertext.
+    # The record signs the ciphertext, so a forged record is rejected without
+    # ever touching it. With no tag, this ordering is what provides integrity.
     key = os.urandom(32)
-    iv, stored = cg.encrypt(key, MESSAGE)
+    stored = cg.encrypt(key, MESSAGE)
     signature = cg.sign(keypair[0], stored)
     assert cg.verify(keypair[1], stored, signature)
-    assert cg.decrypt(key, iv, stored) == MESSAGE
+    assert cg.decrypt(key, stored) == MESSAGE
