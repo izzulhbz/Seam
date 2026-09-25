@@ -92,15 +92,44 @@
     target.hidden = false;
   }
 
-  // original-vs-stego playback: the browser already holds the file that was
-  // uploaded, so this needs no extra request - just an object URL for it,
-  // next to the stego file the server just produced.
-  function playbackHtml(form, data) {
-    if (!data.ok || !data.download_url || !form.dataset.endpoint.endsWith("/audio/protect")) return "";
+  // The browser already holds the selected cover, so comparisons need no
+  // second upload. Keep one object URL per form and release it before a later
+  // submission replaces the preview.
+  const previewUrls = new WeakMap();
+
+  function releasePreviewUrl(form) {
+    const url = previewUrls.get(form);
+    if (url) URL.revokeObjectURL(url);
+    previewUrls.delete(form);
+  }
+
+  function comparisonHtml(form, data) {
+    if (!data.ok || !data.download_url) return "";
+
+    const isAudioProtect = form.dataset.endpoint.endsWith("/audio/protect");
+    const isImageProtect = form.dataset.endpoint.endsWith("/image/protect");
+    if (!isAudioProtect && !isImageProtect) return "";
+
     const input = $('input[name="cover"]', form);
     const file = input && input.files[0];
     if (!file) return "";
+
     const originalUrl = URL.createObjectURL(file);
+    previewUrls.set(form, originalUrl);
+
+    if (isImageProtect) {
+      const originalAlt = escapeHtml(`Original cover image: ${file.name}`);
+      const stegoAlt = escapeHtml(`Protected stego image generated from ${file.name}`);
+      return (
+        `<div class="playback playback--images" aria-label="Original and stego image comparison">` +
+        `<div class="playback__item"><b>Original</b><div class="playback__frame">` +
+        `<img src="${escapeHtml(originalUrl)}" alt="${originalAlt}"></div></div>` +
+        `<div class="playback__item"><b>Stego</b><div class="playback__frame">` +
+        `<img src="${escapeHtml(data.download_url)}" alt="${stegoAlt}"></div></div>` +
+        `</div>`
+      );
+    }
+
     return (
       `<div class="playback">` +
       `<div class="playback__item"><b>Original</b><audio controls src="${escapeHtml(originalUrl)}"></audio></div>` +
@@ -117,6 +146,9 @@
       const button = $("button[type=submit]", form);
       const original = button.textContent;
 
+      releasePreviewUrl(form);
+      result.innerHTML = "";
+      result.hidden = true;
       if (steps) resetSteps(steps);
       button.disabled = true;
       button.textContent = "Working\u2026";
@@ -125,7 +157,7 @@
         const res = await fetch(form.dataset.endpoint, { method: "POST", body: new FormData(form) });
         const data = await res.json();
         if (steps) applySteps(steps, data.steps);
-        renderResult(result, data, playbackHtml(form, data));
+        renderResult(result, data, comparisonHtml(form, data));
       } catch (err) {
         renderResult(result, { reason: "The server did not respond. Check the Flask console." });
       } finally {

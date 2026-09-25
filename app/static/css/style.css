@@ -271,6 +271,33 @@ select {
 .playback__item b { display: block; font: 600 13px/1.4 var(--cond); color: var(--ink-soft); margin-bottom: 6px; }
 .playback__item audio { width: 100%; }
 
+.playback--images .playback__item { flex-basis: 0; }
+
+.playback__frame {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  padding: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background-color: #f4f6f5;
+  background-image:
+    linear-gradient(45deg, #e4e9e7 25%, transparent 25%),
+    linear-gradient(-45deg, #e4e9e7 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e4e9e7 75%),
+    linear-gradient(-45deg, transparent 75%, #e4e9e7 75%);
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-size: 16px 16px;
+}
+
+.playback__frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 480px;
+  object-fit: contain;
+}
+
 /* ---- responsive ---- */
 
 @media (max-width: 880px) {
@@ -283,4 +310,10 @@ select {
   .row, .startcards, .stage { grid-template-columns: 1fr; }
   .stage { gap: 26px; }
   .page-head h1 { font-size: 27px; }
+}
+
+@media (max-width: 600px) {
+  .playback--images { flex-direction: column; }
+  .playback--images .playback__item { width: 100%; min-width: 0; }
+  .playback__frame { min-height: 160px; }
 }
