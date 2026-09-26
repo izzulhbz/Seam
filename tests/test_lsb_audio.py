@@ -142,13 +142,31 @@ def test_route_is_prefix_stable(k_loc):
     """The whole two-pass extraction depends on this."""
     usable = 5000
     start = derive_start_slot(k_loc, 8000, 2, usable)
-    long_route = generate_slot_route(usable, start, 400)
-    short_route = generate_slot_route(usable, start, 24 * 8)
+    long_route = generate_slot_route(usable, start, 400, k_loc)
+    short_route = generate_slot_route(usable, start, 24 * 8, k_loc)
     assert long_route[: 24 * 8] == short_route
 
 
-def test_route_wraps_at_the_end():
-    assert generate_slot_route(10, 8, 4) == [8, 9, 0, 1]
+def test_route_is_a_permutation_not_a_run(k_loc):
+    # The slots are scattered by a keyed permutation, so no two bits share a
+    # slot and consecutive bits are not consecutive slots.
+    usable = 5000
+    route = generate_slot_route(usable, 1200, 400, k_loc)
+    assert len(set(route)) == len(route)              # no collisions
+    assert all(0 <= slot < usable for slot in route)  # all in range
+    adjacent = sum(1 for a, b in zip(route, route[1:]) if b == a + 1)
+    assert adjacent < len(route) // 10                # not a contiguous run
+
+
+def test_route_covers_the_whole_domain_without_collision(k_loc):
+    # Asking for every slot must give a complete permutation.
+    usable = 500
+    assert sorted(generate_slot_route(usable, 0, usable, k_loc)) == list(range(usable))
+
+
+def test_route_changes_with_the_key(k_loc):
+    other = bytes(b ^ 1 for b in k_loc)
+    assert generate_slot_route(5000, 1200, 200, k_loc) !=            generate_slot_route(5000, 1200, 200, other)
 
 
 def test_start_slot_changes_with_the_key(passphrase, media_id):
@@ -173,8 +191,8 @@ def test_a_wrong_start_shifts_every_bit_position(k_loc):
     the whole record decodes as garbage rather than losing a single bit.
     """
     usable = 5000
-    right = generate_slot_route(usable, 1200, 400)
-    wrong = generate_slot_route(usable, 1201, 400)
+    right = generate_slot_route(usable, 1200, 400, k_loc)
+    wrong = generate_slot_route(usable, 1201, 400, k_loc)
     assert sum(a == b for a, b in zip(right, wrong)) == 0
 
 

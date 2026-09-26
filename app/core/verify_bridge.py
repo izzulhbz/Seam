@@ -443,14 +443,14 @@ def verify_audio(
             target_start_slot = pm.derive_start_slot(keys.k_loc, capacity, depth, usable)
 
         # Pass 1: the 24-byte record header, to learn the real record length.
-        header_route = pm.generate_slot_route(usable, target_start_slot, rc.HEADER_LEN * 8)
+        header_route = pm.generate_slot_route(usable, target_start_slot, rc.HEADER_LEN * 8, keys.k_loc)
         header_bytes = la.read_slots(samples, rc.HEADER_LEN, depth, header_route)
         info = rc.parse_header(header_bytes, keys)  # raises WrongStartLocation
 
         # Pass 2: the whole record, from the same start - the route is
         # prefix-stable, so this re-reads the same header bytes plus the rest.
         total_len = rc.record_length(info)
-        full_route = pm.generate_slot_route(usable, target_start_slot, total_len * 8)
+        full_route = pm.generate_slot_route(usable, target_start_slot, total_len * 8, keys.k_loc)
         raw_record = la.read_slots(samples, total_len, depth, full_route)
 
         unit, plane = la.RESERVED_UNITS + target_start_slot // depth, target_start_slot % depth

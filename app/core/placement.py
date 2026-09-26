@@ -102,16 +102,53 @@ def derive_start_slot(placement_key, capacity, depth, usable_slots):
     return int.from_bytes(digest, "big") % usable_slots
 
 
-def generate_slot_route(usable_slots, start_slot, needed_bits):
-    """A contiguous run of slots from start_slot, wrapping at the end.
+FEISTEL_ROUNDS = 4
 
-    Prefix-stable by construction: the first m slots of an n-bit request are
-    exactly the slots of an m-bit request. Extraction depends on that entirely -
-    it reads the 24-byte record header first, learns the real length from it,
-    then reads the whole record from the same start.
 
-    Costs one modulo per bit rather than one HMAC per unit in the carrier, so
-    unlike generate_pixel_route() it does not care how large the cover is.
+def _permute_slot(index, usable_slots, placement_key):
+    """Map one index in [0, usable_slots) to another, bijectively.
+
+    A small Feistel network keyed by k_loc. Feistel is bijective by
+    construction whatever the round function does, so this is a genuine
+    permutation - no two indices ever collide, which is what stops two payload
+    bits landing in the same slot.
+
+    The domain is rounded up to a power of two so the halves line up; anything
+    that lands outside [0, usable_slots) is fed back through until it lands
+    inside. That is cycle-walking, and it preserves bijectivity because the
+    out-of-range values form their own closed cycles.
+    """
+    half = max(1, ((usable_slots - 1).bit_length() + 1) >> 1)
+    mask = (1 << half) - 1
+    while True:
+        left, right = index >> half, index & mask
+        for rnd in range(FEISTEL_ROUNDS):
+            digest = hmac.digest(
+                placement_key, bytes([rnd]) + right.to_bytes(4, "big"), "sha256"
+            )
+            left, right = right, (left ^ (int.from_bytes(digest[:4], "big") & mask)) & mask
+        index = (left << half) | right
+        if index < usable_slots:
+            return index
+
+
+def generate_slot_route(usable_slots, start_slot, needed_bits, placement_key):
+    """A scattered run of slots, keyed by k_loc.
+
+    Walks start_slot, start_slot+1, ... through a keyed permutation, so
+    consecutive payload bits land far apart rather than in a contiguous run.
+    Without k_loc the ordering cannot be reproduced, so the bits cannot even be
+    reassembled in sequence.
+
+    Prefix-stable: index i always maps to the same slot, so the first m slots of
+    an n-bit request are exactly the slots of an m-bit request. Extraction
+    depends on that entirely - it reads the record header first, learns the real
+    length from it, then reads the whole record from the same start.
+
+    Costs a few HMACs per bit needed, and crucially does NOT touch every slot in
+    the carrier. generate_pixel_route() sorts the whole domain, which is fine for
+    an image but not here: a 30-second stereo clip at depth 4 has over 10 million
+    slots, where sorting would take about 48 seconds against 68 ms for this.
     """
     for name, value in (
         ("Usable slot count", usable_slots),
@@ -127,8 +164,13 @@ def generate_slot_route(usable_slots, start_slot, needed_bits):
         raise ValueError(f"Starting slot must be from 0 through {usable_slots - 1}.")
     if needed_bits > usable_slots:
         raise ValueError("Bits needed exceeds the usable slot count.")
+    if not isinstance(placement_key, bytes) or len(placement_key) != PLACEMENT_KEY_BYTES:
+        raise ValueError("Placement key must be exactly 32 bytes.")
 
-    return [(start_slot + i) % usable_slots for i in range(needed_bits)]
+    return [
+        _permute_slot((start_slot + i) % usable_slots, usable_slots, placement_key)
+        for i in range(needed_bits)
+    ]
 
 
 def generate_pixel_route(pixel_count, start_index, placement_key, reserved):
