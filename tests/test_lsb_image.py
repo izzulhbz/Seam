@@ -79,70 +79,71 @@ def test_capacity_rejects_invalid_depth(rgb_image, depth):
 # bootstrap header
 
 def test_bootstrap_header_round_trips():
-    header = li.build_bootstrap_header(3, 100, 42)
+    header = li.build_bootstrap_header(3)
     assert header.startswith(li.FORMAT_MARKER)
-    assert li.parse_bootstrap_header(header) == {
-        "lsb_count": 3, "start_index": 100, "payload_length": 42,
-    }
+    assert li.parse_bootstrap_header(header) == {"lsb_count": 3}
 
 
 def test_bootstrap_header_matches_the_declared_struct_size():
-    assert len(li.build_bootstrap_header(1, 86, 0)) == li.BOOTSTRAP_STRUCT.size == 16
+    # 8 bytes: marker, version, depth, reserved. No start index, no length -
+    # the location is derived from k_loc and the record carries its own length.
+    assert len(li.build_bootstrap_header(1)) == li.BOOTSTRAP_STRUCT.size == 8
 
 
 @pytest.mark.parametrize("depth", [0, 9, -1])
 def test_bootstrap_rejects_invalid_depth(depth):
     with pytest.raises(ValueError):
-        li.build_bootstrap_header(depth, 100, 42)
+        li.build_bootstrap_header(depth)
 
 
-def test_bootstrap_rejects_start_inside_reserved_block():
-    with pytest.raises(ValueError):
-        li.build_bootstrap_header(1, li.RESERVED_PIXELS - 1, 42)
+def test_bootstrap_stores_only_the_depth():
+    # No start index and no length: both are derived or read from the
+    # record, so a bad start can no longer be encoded here at all.
+    assert li.parse_bootstrap_header(li.build_bootstrap_header(5)) == {"lsb_count": 5}
 
 
 def test_parse_rejects_a_foreign_marker():
-    header = bytearray(li.build_bootstrap_header(1, 100, 42))
+    header = bytearray(li.build_bootstrap_header(1))
     header[:4] = b"XXXX"
     with pytest.raises(ValueError):
         li.parse_bootstrap_header(bytes(header))
 
 
 def test_parse_rejects_an_unknown_version():
-    header = bytearray(li.build_bootstrap_header(1, 100, 42))
+    header = bytearray(li.build_bootstrap_header(1))
     header[4] = 99
     with pytest.raises(ValueError):
         li.parse_bootstrap_header(bytes(header))
 
 
 def test_parse_rejects_nonzero_reserved_bytes():
-    header = bytearray(li.build_bootstrap_header(1, 100, 42))
+    header = bytearray(li.build_bootstrap_header(1))
     header[30:32] = b"\x01\x02"
     with pytest.raises(ValueError):
         li.parse_bootstrap_header(bytes(header))
 
 
-@pytest.mark.parametrize("size", [0, 15, 17, 32])
+@pytest.mark.parametrize("size", [0, 7, 9, 16])
 def test_parse_rejects_wrong_length(size):
     with pytest.raises(ValueError):
         li.parse_bootstrap_header(b"\x00" * size)
 
 
 def test_bootstrap_survives_a_pixel_round_trip(rgb_image):
-    header = li.build_bootstrap_header(5, 200, 1234)
+    header = li.build_bootstrap_header(5)
     with li.embed_bootstrap_header(rgb_image, header) as carried:
         assert li.read_bootstrap_header(carried) == header
 
 
 def test_bootstrap_touches_only_the_reserved_pixels(rgb_image):
-    header = li.build_bootstrap_header(5, 200, 1234)
+    header = li.build_bootstrap_header(5)
     with li.embed_bootstrap_header(rgb_image, header) as carried:
         before, after = rgb_planes(rgb_image), rgb_planes(carried)
         assert np.array_equal(before[li.RESERVED_PIXELS * 3:], after[li.RESERVED_PIXELS * 3:])
 
 
 def test_bootstrap_only_moves_the_lowest_bit(rgb_image):
-    header = li.build_bootstrap_header(5, 200, 1234)
+    header = li.build_bootstrap_header(5)
     with li.embed_bootstrap_header(rgb_image, header) as carried:
         before, after = rgb_planes(rgb_image), rgb_planes(carried)
         assert np.array_equal(before & 0xFE, after & 0xFE)
@@ -240,47 +241,47 @@ def test_embedding_only_disturbs_the_target_planes(rgb_image, passphrase, media_
 
 def test_embed_writes_a_png_that_round_trips(cover_png, tmp_path, passphrase, media_id):
     out = tmp_path / "stego.png"
-    li.embed(str(cover_png), b"hello world", str(out), lsb_count=2, x=10, y=3, passphrase=passphrase, media_id=media_id)
+    li.embed(str(cover_png), b"hello world", str(out), lsb_count=2, passphrase=passphrase, media_id=media_id)
     assert out.exists()
-    assert li.extract_for_testing(str(out), passphrase, media_id) == b"hello world"
+    assert li.extract_for_testing(str(out), passphrase, media_id, len(b"hello world")) == b"hello world"
 
 
 @pytest.mark.parametrize("depth", range(1, 9))
 def test_embed_round_trips_at_every_depth(cover_png, tmp_path, passphrase, media_id, depth):
     out = tmp_path / f"stego{depth}.png"
     payload = b"INF2005 payload " * 3
-    li.embed(str(cover_png), payload, str(out), lsb_count=depth, x=10, y=3, passphrase=passphrase, media_id=media_id)
-    assert li.extract_for_testing(str(out), passphrase, media_id) == payload
+    li.embed(str(cover_png), payload, str(out), lsb_count=depth, passphrase=passphrase, media_id=media_id)
+    assert li.extract_for_testing(str(out), passphrase, media_id, len(payload)) == payload
 
 
 def test_extract_with_the_wrong_passphrase_does_not_return_the_payload(cover_png, tmp_path, passphrase, media_id):
     out = tmp_path / "stego.png"
-    li.embed(str(cover_png), b"a secret message", str(out), lsb_count=2, x=10, y=3, passphrase=passphrase, media_id=media_id)
-    assert li.extract_for_testing(str(out), "wrong passphrase", media_id) != b"a secret message"
+    li.embed(str(cover_png), b"a secret message", str(out), lsb_count=2, passphrase=passphrase, media_id=media_id)
+    assert li.extract_for_testing(str(out), "wrong passphrase", media_id, 16) != b"a secret message"
 
 
 def test_extract_with_the_wrong_media_id_does_not_return_the_payload(cover_png, tmp_path, passphrase, media_id):
     # The media ID is the PBKDF2 salt and is never stored in the file, so a
     # verifier who does not know it derives an unrelated route.
     out = tmp_path / "stego.png"
-    li.embed(str(cover_png), b"a secret message", str(out), lsb_count=2, x=10, y=3, passphrase=passphrase, media_id=media_id)
-    assert li.extract_for_testing(str(out), passphrase, "release-2026-999") != b"a secret message"
+    li.embed(str(cover_png), b"a secret message", str(out), lsb_count=2, passphrase=passphrase, media_id=media_id)
+    assert li.extract_for_testing(str(out), passphrase, "release-2026-999", 16) != b"a secret message"
 
 
 def test_the_media_id_is_not_written_into_the_file(cover_png, tmp_path, passphrase, media_id):
     out = tmp_path / "stego.png"
-    li.embed(str(cover_png), b"x", str(out), lsb_count=1, x=10, y=3, passphrase=passphrase, media_id=media_id)
+    li.embed(str(cover_png), b"x", str(out), lsb_count=1, passphrase=passphrase, media_id=media_id)
     assert media_id.encode() not in out.read_bytes()
 
 
-def test_the_bootstrap_carries_no_salt(cover_png, tmp_path, passphrase, media_id):
+def test_the_bootstrap_carries_only_the_depth(cover_png, tmp_path, passphrase, media_id):
     # Regression guard: the salt field was removed when the media ID became
     # the salt. Its 16 bytes must not creep back into the header.
     out = tmp_path / "stego.png"
-    li.embed(str(cover_png), b"x", str(out), lsb_count=1, x=10, y=3, passphrase=passphrase, media_id=media_id)
+    li.embed(str(cover_png), b"x", str(out), lsb_count=1, passphrase=passphrase, media_id=media_id)
     with Image.open(out) as stego:
         header = li.parse_bootstrap_header(li.read_bootstrap_header(stego))
-    assert set(header) == {"lsb_count", "start_index", "payload_length"}
+    assert set(header) == {"lsb_count"}
 
 
 def test_same_passphrase_different_media_id_gives_different_routes(cover_png, tmp_path, passphrase):
@@ -293,25 +294,25 @@ def test_same_passphrase_different_media_id_gives_different_routes(cover_png, tm
 
 def test_embed_leaves_no_temporary_files(cover_png, tmp_path, passphrase, media_id):
     out = tmp_path / "stego.png"
-    li.embed(str(cover_png), b"x", str(out), lsb_count=1, x=10, y=3, passphrase=passphrase, media_id=media_id)
+    li.embed(str(cover_png), b"x", str(out), lsb_count=1, passphrase=passphrase, media_id=media_id)
     assert sorted(p.name for p in out.parent.iterdir() if p.name.startswith(".stego-")) == []
 
 
 def test_embed_refuses_a_non_png_output(cover_png, tmp_path, passphrase, media_id):
     with pytest.raises(ValueError):
-        li.embed(str(cover_png), b"x", str(tmp_path / "out.jpg"), lsb_count=1, x=10, y=3, passphrase=passphrase, media_id=media_id)
+        li.embed(str(cover_png), b"x", str(tmp_path / "out.jpg"), lsb_count=1, passphrase=passphrase, media_id=media_id)
 
 
 def test_embed_refuses_to_overwrite(cover_png, tmp_path, passphrase, media_id):
     out = tmp_path / "stego.png"
     out.write_bytes(b"existing")
     with pytest.raises(FileExistsError):
-        li.embed(str(cover_png), b"x", str(out), lsb_count=1, x=10, y=3, passphrase=passphrase, media_id=media_id)
+        li.embed(str(cover_png), b"x", str(out), lsb_count=1, passphrase=passphrase, media_id=media_id)
 
 
 def test_embed_refuses_to_overwrite_the_source(cover_png, passphrase, media_id):
     with pytest.raises(ValueError):
-        li.embed(str(cover_png), b"x", str(cover_png), lsb_count=1, x=10, y=3, passphrase=passphrase, media_id=media_id)
+        li.embed(str(cover_png), b"x", str(cover_png), lsb_count=1, passphrase=passphrase, media_id=media_id)
 
 
 @pytest.mark.parametrize("x,y", [(-1, 0), (0, -1), (40, 0), (0, 40)])
@@ -336,7 +337,7 @@ def test_start_coordinates_are_pixel_indexed(rgb_image):
 def test_canonical_hash_is_identical_before_and_after_embedding(cover_png, tmp_path, passphrase, media_id, depth):
     # The whole Tampered verdict rests on this.
     out = tmp_path / f"stego{depth}.png"
-    li.embed(str(cover_png), b"payload bytes", str(out), lsb_count=depth, x=10, y=3, passphrase=passphrase, media_id=media_id)
+    li.embed(str(cover_png), b"payload bytes", str(out), lsb_count=depth, passphrase=passphrase, media_id=media_id)
     cover, stego = rgb_planes(cover_png), rgb_planes(out)
     assert not np.array_equal(cover, stego)
     assert hashing.canonical_hash(cover, depth) == hashing.canonical_hash(stego, depth)
@@ -359,13 +360,15 @@ def test_bootstrap_header_is_unauthenticated(cover_png, tmp_path, passphrase, me
 def test_extract_returns_payload_and_metadata(cover_png, tmp_path, passphrase, media_id):
     out = tmp_path / "stego.png"
     secret = b"confidential payload bytes"
-    li.embed(str(cover_png), secret, str(out), lsb_count=2, x=10, y=3, passphrase=passphrase, media_id=media_id)
+    li.embed(str(cover_png), secret, str(out), lsb_count=2, passphrase=passphrase, media_id=media_id)
 
-    payload, meta = li.extract(str(out), passphrase, media_id)
+    payload, meta = li.extract(str(out), passphrase, media_id, length=len(secret))
     assert payload == secret
-    assert meta["start_index"] == 3 * 40 + 10
-    assert meta["x"] == 10
-    assert meta["y"] == 3
+    # The start is derived, not fixed, so assert it is consistent and in range
+    # rather than pinning a pixel the old stored-index version happened to use.
+    assert li.RESERVED_PIXELS <= meta["start_index"] < 40 * 40
+    assert meta["start_index"] == meta["y"] * 40 + meta["x"]
+    assert li.extract(str(out), passphrase, media_id, length=len(secret))[1]["start_index"] == meta["start_index"]
     assert meta["lsb_count"] == 2
     assert meta["payload_length"] == len(secret)
     assert meta["width"] == 40

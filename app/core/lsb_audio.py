@@ -11,9 +11,9 @@ Follows the team workflow spec rather than lsb_image.py's current shape:
 * Everything from unit 32 on is addressed as slots. A slot is one bit plane of
   one unit: unit = 32 + slot // d, plane = slot % d. Usable slots = (n - 32) * d.
 * The start slot is derived from the passphrase and media ID, never stored.
-  Slots run contiguously from there, wrapping at the end, which is prefix-stable
-  so the verifier can read the 24-byte record header first and the whole record
-  second from the same start.
+  Slots are then scattered by a keyed permutation under k_loc, so consecutive
+  payload bits land far apart. It stays prefix-stable, so the verifier can read
+  the record header first and the whole record second from the same start.
 """
 
 
@@ -189,7 +189,7 @@ def plan(samples, depth, placement_key, needed_bits, start_slot=None):
     capacity = len(samples) * depth
     if start_slot is None:
         start_slot = derive_start_slot(placement_key, capacity, depth, usable)
-    return start_slot, generate_slot_route(usable, start_slot, needed_bits)
+    return start_slot, generate_slot_route(usable, start_slot, needed_bits, placement_key)
 
 
 # --- end to end ------------------------------------------------------------

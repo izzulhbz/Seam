@@ -18,7 +18,7 @@ def keypair():
     return cg.generate_keypair()
 
 
-def make_protected_image(cover_path, out_path, message, media_id, passphrase, private_pem, depth=2, x=10, y=3):
+def make_protected_image(cover_path, out_path, message, media_id, passphrase, private_pem, depth=2, x=None, y=None):
     """Helper creating an authentically sealed and embedded stego image."""
     with Image.open(cover_path) as img:
         units = np.array(img)[..., :3].ravel()
