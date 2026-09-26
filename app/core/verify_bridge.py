@@ -163,14 +163,47 @@ def verify_image(
                     "steps": steps,
                 }
 
-            # If user selected manual offset, use it; otherwise use bootstrap start_index
-            target_start = start_offset if (location_mode == "manual" and start_offset is not None) else bootstrap["start_index"]
             lsb_count = bootstrap["lsb_count"]
-            payload_length = bootstrap["payload_length"]
-
             keys = rc.derive_keys(effective_passphrase, media_id)
+
+            # The bootstrap carries only the depth. A manual start is supplied by
+            # the operator; otherwise it is re-derived from k_loc exactly as
+            # embed() derived it. Nothing about the location is stored in the file.
+            if location_mode == "manual" and start_offset is not None:
+                target_start = start_offset
+            else:
+                usable = pixel_count - li.RESERVED_PIXELS
+                capacity = li.capacity_bits(img, lsb_count)
+                target_start = li.RESERVED_PIXELS + pm.derive_start_slot(
+                    keys.k_loc, capacity, lsb_count, usable
+                )
+
+            # Two passes over one route. generate_pixel_route() is prefix-stable,
+            # so the 10-byte header read and the full record read walk the same
+            # pixels - which is what lets the length live in the record rather
+            # than the bootstrap.
             route = li.generate_pixel_route(pixel_count, target_start, keys.k_loc, li.RESERVED_PIXELS)
-            raw_record = li.extract_payload_bytes(img, payload_length, lsb_count, route)
+            header_bytes_rec = li.extract_payload_bytes(img, rc.HEADER_LEN, lsb_count, route)
+
+            # A wrong passphrase, media ID or manual offset makes these 10 bytes
+            # effectively random. parse_header() catches that on the magic, and
+            # a garbage BODY_LEN can also exceed the carrier - both mean the same
+            # thing, so both surface as wrong-start-location rather than leaking
+            # out through the generic handler below as cannot-verify.
+            try:
+                info = rc.parse_header(header_bytes_rec, keys)
+                payload_length = rc.record_length(info)
+                if payload_length * 8 > li.capacity_bits(img, lsb_count):
+                    raise rc.WrongStartLocation(
+                        "Record length at the derived location exceeds the carrier."
+                    )
+                raw_record = li.extract_payload_bytes(img, payload_length, lsb_count, route)
+            except rc.RecordError:
+                raise
+            except ValueError as exc:
+                raise rc.WrongStartLocation(
+                    f"No readable record at the derived location: {exc}"
+                ) from exc
 
             x = target_start % img.width
             y = target_start // img.width
@@ -179,6 +212,19 @@ def verify_image(
                 f"Located at pixel ({x}, {y}) [index {target_start}], depth {lsb_count} LSB, "
                 f"recovered {len(raw_record)} raw record bytes."
             )
+
+    except rc.WrongStartLocation as exc:
+        steps[0]["status"] = "failed"
+        steps[0]["detail"] = "No record at the derived location (wrong passphrase or media ID)."
+        steps[1]["detail"] = "Skipped due to location mismatch."
+        steps[3]["status"] = "failed"
+        steps[3]["detail"] = rc.WrongStartLocation.verdict
+        return {
+            "ok": False,
+            "verdict": "wrong-start-location",
+            "reason": str(exc),
+            "steps": steps,
+        }
 
     except Exception as exc:
         steps[0]["status"] = "failed"
