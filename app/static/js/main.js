@@ -52,6 +52,20 @@
     });
   });
 
+  // passphrase visibility - swapping the input type is what unmasks it
+  $$("[data-reveal]").forEach((eye) => {
+    const input = $("input", eye.closest(".reveal"));
+
+    eye.addEventListener("click", () => {
+      const showing = input.type === "password";
+      input.type = showing ? "text" : "password";
+      eye.setAttribute("aria-pressed", String(showing));
+      const label = showing ? "Hide passphrase" : "Show passphrase";
+      eye.setAttribute("aria-label", label);
+      eye.title = label;
+    });
+  });
+
   // the offset box only matters when the location is entered by hand
   $$("[data-mode]").forEach((select) => {
     const field = $("[data-offset-field]", select.closest("form"));

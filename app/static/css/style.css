@@ -140,6 +140,36 @@ textarea {
 
 input:focus, select:focus, textarea:focus { border-color: var(--teal); }
 
+/* passphrase box with the show/hide eye sitting flush inside its right edge */
+.reveal { position: relative; }
+
+/* room for the button, so masked dots never run underneath it */
+.reveal input { padding-right: 38px; }
+
+.reveal__eye {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  border-radius: 0 2px 2px 0;
+}
+
+.reveal__eye:hover { color: var(--ink-soft); }
+.reveal__eye svg { display: block; width: 17px; height: 17px; }
+
+/* one icon per state - the script flips which half is hidden */
+.reveal__eye .reveal__off { display: none; }
+.reveal__eye[aria-pressed="true"] .reveal__on { display: none; }
+.reveal__eye[aria-pressed="true"] .reveal__off { display: block; }
+
 select {
   width: 100%;
   font: 400 14.5px var(--sans);

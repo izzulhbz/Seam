@@ -49,7 +49,24 @@
 
       <div class="field">
         <label for="p-passphrase">Passphrase <span class="stepref">step 4</span></label>
-        <input type="password" id="p-passphrase" name="passphrase" placeholder="Enter passphrase here" required>
+        <div class="reveal">
+          <input type="password" id="p-passphrase" name="passphrase" placeholder="Enter passphrase here" required>
+          <button type="button" class="reveal__eye" data-reveal aria-pressed="false"
+                  aria-label="Show passphrase" title="Show passphrase">
+            <svg class="reveal__on" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M1.8 12S5.4 5.4 12 5.4 22.2 12 22.2 12 18.6 18.6 12 18.6 1.8 12 1.8 12Z"/>
+              <circle cx="12" cy="12" r="3.1"/>
+            </svg>
+            <svg class="reveal__off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.9 5.6A8.6 8.6 0 0 1 12 5.4c6.6 0 10.2 6.6 10.2 6.6a19 19 0 0 1-2.5 3.4"/>
+              <path d="M6.2 7.3A18.7 18.7 0 0 0 1.8 12S5.4 18.6 12 18.6a9.4 9.4 0 0 0 4-.9"/>
+              <path d="M10.1 10.1a2.7 2.7 0 0 0 3.8 3.8"/>
+              <path d="M3 3l18 18"/>
+            </svg>
+          </button>
+        </div>
         <small>Needed again at verification, together with the Media ID.</small>
       </div>
 
@@ -145,13 +162,30 @@
       <div class="field">
         <label for="v-media-id">Media ID <span class="stepref">step 7</span></label>
         <input type="text" id="v-media-id" name="media_id" required>
-        <small>The wrong ID derives the wrong start location, and the check says so.</small>
+        <small>The wrong ID derives the wrong start location.</small>
       </div>
 
       <div class="field">
         <label for="v-passphrase">Passphrase</label>
-        <input type="password" id="v-passphrase" name="passphrase" placeholder="The one used to protect this file" required>
-        <small>A wrong passphrase derives the wrong location, and the check says so.</small>
+        <div class="reveal">
+          <input type="password" id="v-passphrase" name="passphrase" placeholder="The one used to protect this file" required>
+          <button type="button" class="reveal__eye" data-reveal aria-pressed="false"
+                  aria-label="Show passphrase" title="Show passphrase">
+            <svg class="reveal__on" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M1.8 12S5.4 5.4 12 5.4 22.2 12 22.2 12 18.6 18.6 12 18.6 1.8 12 1.8 12Z"/>
+              <circle cx="12" cy="12" r="3.1"/>
+            </svg>
+            <svg class="reveal__off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.9 5.6A8.6 8.6 0 0 1 12 5.4c6.6 0 10.2 6.6 10.2 6.6a19 19 0 0 1-2.5 3.4"/>
+              <path d="M6.2 7.3A18.7 18.7 0 0 0 1.8 12S5.4 18.6 12 18.6a9.4 9.4 0 0 0 4-.9"/>
+              <path d="M10.1 10.1a2.7 2.7 0 0 0 3.8 3.8"/>
+              <path d="M3 3l18 18"/>
+            </svg>
+          </button>
+        </div>
+        <small>A wrong passphrase derives the wrong location.</small>
       </div>
 
       <div class="field">
@@ -162,8 +196,7 @@
           <span class="drop__name" data-drop-name></span>
         </label>
         <small>
-          The signature is checked against this key. Leave empty to use the
-          built-in demo key.
+          The signature is checked against this key.
         </small>
       </div>
 
