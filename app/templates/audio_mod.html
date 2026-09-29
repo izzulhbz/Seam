@@ -29,7 +29,7 @@
 
       <div class="field">
         <label for="p-media-id">Media ID <span class="stepref">step 3</span></label>
-        <input type="text" id="p-media-id" name="media_id" placeholder="AUD-2026-007" required>
+        <input type="text" id="p-media-id" name="media_id" placeholder="Enter Media ID here" required>
         <small>Goes into the payload. Verification needs the same value.</small>
       </div>
 
@@ -44,13 +44,13 @@
         <input type="text" id="p-meta" name="metadata"
                value="Group P6-3. Haidar, Izzul, Lutfi, Megan, Mikhail, Uwais"
                placeholder="Operator, device, release reference">
-        <small>Team-defined. Stored alongside the timestamp and nonce. Edit or clear it as you like.</small>
+        <small>Team-defined. Stored alongside the timestamp and nonce. Edit or clear it.</small>
       </div>
 
       <div class="field">
         <label for="p-passphrase">Passphrase <span class="stepref">step 4</span></label>
-        <input type="password" id="p-passphrase" name="passphrase" placeholder="Decides where the payload starts" required>
-        <small>Salted with the Media ID. Verification needs both to find the payload.</small>
+        <input type="password" id="p-passphrase" name="passphrase" placeholder="Enter passphrase here" required>
+        <small>Needed again at verification, together with the Media ID.</small>
       </div>
 
       <div class="field">
@@ -62,9 +62,6 @@
         </label>
         <small>
           ECDSA P-256 private key, in memory only and never written to disk.
-          Leave this empty to sign with the built-in demo key
-          (<a href="{{ url_for('main.demo_public_key') }}">download its public key</a>)
-          &mdash; convenient for a walkthrough, but it proves nothing about who signed.
         </small>
       </div>
 
@@ -80,7 +77,7 @@
           <option value="7">7 bits per sample</option>
           <option value="8">8 bits per sample &mdash; highest capacity, most audible</option>
         </select>
-        <small>Fixed for this file the moment you protect it. Verification reads it back from the bootstrap block.</small>
+        <small>Fixed for this file the moment it is protected. Verification reads it back from the bootstrap block.</small>
       </div>
 
       <div class="field">
