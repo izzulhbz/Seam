@@ -1,7 +1,5 @@
 # Seam - LSB verification workbench
 
-INF2005 Group P6-3 - Haidar, Izzul, Lutfi, Megan, Mikhail, Uwais
-
 A web application that hides a signed, encrypted message inside a PNG image or a WAV audio file using LSB replacement, then verifies the result: 
 it proves who produced the file, proves the media has not been edited since, and recovers the hidden message.
 
@@ -118,6 +116,10 @@ INF2005-Steganography-Program
 ├── keys/                         # Public & private keys folder
 │   ├── private_keys/
 │   └── public_keys/
+│
+├── sample_files/                 # Image & audio files used for demo
+│   ├── audio/
+│   └── image/
 │
 ├── .gitignore                    # Blocks venv, caches, key material, instance/
 ├── README.md                     # This file

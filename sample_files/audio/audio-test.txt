@@ -1,5 +1,5 @@
 audio1.wav - Original audio
-audio1-stego - audio after embed
+stego-audio1 - audio after embed
 
 
 Values to put if use provided tamper cases:

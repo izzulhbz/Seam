@@ -1,5 +1,6 @@
-Catter.png - Original image
-Catter-stego - Image after embed
+cat.png - Original image
+stego-cat - Image after embed
+cat-small - 50x50 pixel image to test payload larger than object
 
 
 Values to put if use provided tamper cases:
