@@ -120,6 +120,8 @@ INF2005-Steganography-Program
 ├── sample_files/                 # Image & audio files used for demo
 │   ├── audio/
 │   └── image/
+|
+├── tests/                        # Generated test scripts
 │
 ├── .gitignore                    # Blocks venv, caches, key material, instance/
 ├── README.md                     # This file
