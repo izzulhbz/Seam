@@ -1,21 +1,14 @@
-"""LSB replacement for audio (FR2, FR6, FR8). Uncompressed 16-bit PCM WAV only -
-MP3 or AAC re-encoding destroys the LSBs.
+# LSB replacement for audio. Uncompressed 16-bit PCM WAV only.
 
-Follows the team workflow spec rather than lsb_image.py's current shape:
+# Units are int16 samples. Stereo stays interleaved and both channels carry
+# data. A unit index is frame * nchannels + channel.
 
-* Units are int16 samples. Stereo stays interleaved and both channels carry
-  data, so a unit index is frame * nchannels + channel.
-* Units 0..31 are the bootstrap block: plane 0 only, always depth 1, four bytes
-  of b'SV' | VERSION | DEPTH. It says a payload exists and at what depth. It
-  never says where.
-* Everything from unit 32 on is addressed as slots. A slot is one bit plane of
-  one unit: unit = 32 + slot // d, plane = slot % d. Usable slots = (n - 32) * d.
-* The start slot is derived from the passphrase and media ID, never stored.
-  Slots are then scattered by a keyed permutation under k_loc, so consecutive
-  payload bits land far apart. It stays prefix-stable, so the verifier can read
-  the record header first and the whole record second from the same start.
-"""
+# Units 0..31 hold the bootstrap block in plane 0. Everything from unit 32 on is
+# addressed as slots, where a slot is one bit plane of one unit:
+# unit = 32 + slot // depth, plane = slot % depth.
 
+# The start slot is derived from the passphrase and media ID, never stored, and
+# slots are scattered by a keyed permutation under k_loc.
 
 import os
 import struct
@@ -29,21 +22,19 @@ from .placement import derive_start_slot, generate_slot_route
 
 
 RESERVED_UNITS = 32
-BOOTSTRAP_STRUCT = struct.Struct(">2sBB")     # BEACON | VERSION | DEPTH
+BOOTSTRAP_STRUCT = struct.Struct(">2sBB")
 BEACON = b"SV"
 FORMAT_VERSION = 1
 
 
 class BootstrapMissing(ValueError):
-    """No beacon in units 0..31, so nothing was ever embedded."""
+    # No beacon, nothing was embedded.
+    pass
 
 
 def load_wav(audio_path):
-    """Read the data chunk into a flat int16 array, plus the params to rewrite it.
-
-    Only the sound section is touched. The settings and track-info chunks are
-    left to the wave module, so the stego file still plays.
-    """
+    # Read the data chunk into a flat int16 array, plus the params needed to
+    # rewrite it. Only the sound section is touched, so the stego file plays.
     try:
         with wave.open(str(audio_path), "rb") as source:
             params = source.getparams()
@@ -65,7 +56,7 @@ def load_wav(audio_path):
 
 
 def save_wav(samples, params, output_path):
-    """Write samples back out with the original channels, width and frame rate."""
+    # Write samples out with the original channels, width and frame rate.
     with wave.open(str(output_path), "wb") as output:
         output.setnchannels(params.nchannels)
         output.setsampwidth(params.sampwidth)
@@ -75,7 +66,7 @@ def save_wav(samples, params, output_path):
 
 
 def capacity_bits(samples, depth):
-    """Usable bits = (n - 32) * d. The reserved units are not payload space."""
+    # Usable bits = (samples - 32) * depth. The reserved units are not payload space.
     if not isinstance(samples, np.ndarray) or samples.dtype != np.int16:
         raise ValueError("Expected a loaded int16 sample array.")
     if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= 8:
@@ -84,17 +75,18 @@ def capacity_bits(samples, depth):
     return max(0, len(samples) - RESERVED_UNITS) * depth
 
 
-# --- bootstrap block -------------------------------------------------------
+# bootstrap block
 
 
 def build_bootstrap(depth):
+    # Pack the four bootstrap bytes for the given depth.
     if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= 8:
         raise ValueError("LSB depth must be an integer from 1 through 8.")
     return BOOTSTRAP_STRUCT.pack(BEACON, FORMAT_VERSION, depth)
 
 
 def parse_bootstrap(block):
-    """Returns the depth. Raises BootstrapMissing when the beacon is absent."""
+    # Return the depth from a bootstrap block. Raises BootstrapMissing when the beacon is absent.
     if not isinstance(block, bytes) or len(block) != BOOTSTRAP_STRUCT.size:
         raise ValueError(f"Bootstrap block must be exactly {BOOTSTRAP_STRUCT.size} bytes.")
 
@@ -109,7 +101,7 @@ def parse_bootstrap(block):
 
 
 def embed_bootstrap(samples, block):
-    """Write the block into plane 0 of units 0..31. Returns a copy."""
+    # Write the block into plane 0 of units 0..31. Returns a copy.
     if len(samples) < RESERVED_UNITS:
         raise ValueError(f"Audio must contain at least {RESERVED_UNITS} samples.")
 
@@ -122,7 +114,7 @@ def embed_bootstrap(samples, block):
 
 
 def read_bootstrap(samples):
-    """Read the four raw bootstrap bytes. Parse them separately."""
+    # Read the four raw bootstrap bytes. Parse them separately.
     if len(samples) < RESERVED_UNITS:
         raise ValueError(f"Audio must contain at least {RESERVED_UNITS} samples.")
 
@@ -133,17 +125,17 @@ def read_bootstrap(samples):
     return bytes(block)
 
 
-# --- slot addressing -------------------------------------------------------
+# slot addressing 
 
 
 def _slot_location(slot, depth):
-    """A slot is one plane of one unit, counted from the first unpaid unit."""
+    # Turn a slot number into the (unit, plane) it addresses.
     unit, plane = divmod(slot, depth)
     return RESERVED_UNITS + unit, plane
 
 
 def write_slots(samples, data, depth, route):
-    """Write data bits MSB-first into the given slots. Returns a copy."""
+    # Write data bits MSB-first into the given slots. Returns a copy.
     if not isinstance(data, bytes):
         raise ValueError("Payload must be bytes; encode text as UTF-8 first.")
     if len(data) * 8 > len(route):
@@ -159,7 +151,7 @@ def write_slots(samples, data, depth, route):
 
 
 def read_slots(samples, length, depth, route):
-    """Read `length` bytes back out of the given slots, MSB-first."""
+    # Read length bytes back out of the given slots, MSB-first.
     if length * 8 > len(route):
         raise ValueError("Route is shorter than the data to read.")
 
@@ -172,11 +164,8 @@ def read_slots(samples, length, depth, route):
 
 
 def plan(samples, depth, placement_key, needed_bits, start_slot=None):
-    """Work out where a record of `needed_bits` bits goes.
-
-    Returns (start_slot, route). A caller that already knows the start - the
-    manual location mode in the GUI - passes it in; otherwise it is derived.
-    """
+    # Work out where a record of `needed_bits` bits goes. 
+    # The start is derived unless caller passes one.
     usable = capacity_bits(samples, depth)
     if usable == 0:
         raise ValueError(f"Audio must contain more than {RESERVED_UNITS} samples.")
@@ -192,15 +181,12 @@ def plan(samples, depth, placement_key, needed_bits, start_slot=None):
     return start_slot, generate_slot_route(usable, start_slot, needed_bits, placement_key)
 
 
-# --- end to end ------------------------------------------------------------
+# end to end 
 
 
 def embed(audio_path, record_bytes, output_path, *, depth, placement_key, start_slot=None):
-    """Embed a sealed record into a WAV and write the stego file.
-
-    Bootstrap block first, then the record at the derived slots. Returns
-    (output_path, metadata) so the route can report how the location was chosen.
-    """
+    # Embed a sealed record into a WAV and write the stego file: bootstrap
+    # block first, then the record at the derived slots.
     source_path = Path(audio_path)
     destination = Path(output_path)
     if destination.suffix.lower() != ".wav":
@@ -228,8 +214,6 @@ def embed(audio_path, record_bytes, output_path, *, depth, placement_key, start_
         ) as output:
             temporary_path = Path(output.name)
         save_wav(carried, params, temporary_path)
-        # Unlike replace/rename, link fails if another file appeared at the
-        # destination while encoding was in progress.
         os.link(temporary_path, destination)
     finally:
         if temporary_path is not None:
@@ -239,15 +223,10 @@ def embed(audio_path, record_bytes, output_path, *, depth, placement_key, start_
 
 
 def extract(audio_path, length, *, placement_key, start_slot=None):
-    """Read `length` bytes of record from a stego WAV.
-
-    Depth comes off the bootstrap block, so the verifier is never asked for it.
-    Because the route is prefix-stable, calling this for 24 bytes and then again
-    for the full record length reads the same run from the same start - that is
-    the two-pass extraction the spec describes.
-
-    Returns (record_bytes, metadata).
-    """
+    # Read`length bytes of record from a stego WAV.
+    # Depth comes off the bootstrap, so the verifier is never asked for it.
+    # The route is prefix-stable, so calling this for the header and again for
+    # the full record reads the same run from the same start.
     samples, params = load_wav(Path(audio_path))
     depth = parse_bootstrap(read_bootstrap(samples))
     start_slot, route = plan(samples, depth, placement_key, length * 8, start_slot)
@@ -256,7 +235,7 @@ def extract(audio_path, length, *, placement_key, start_slot=None):
 
 
 def _metadata(start_slot, depth, samples, params, length):
-    """What the route puts in the step detail, so the marker can read it."""
+    # Describe the chosen location and carrier for the GUI step detail.
     unit, plane = _slot_location(start_slot, depth)
     return {
         "depth": depth,

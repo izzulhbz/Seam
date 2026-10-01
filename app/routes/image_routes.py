@@ -1,4 +1,4 @@
-"""Image workflow routes for embedding (Protect) and extraction/verification (Verify)."""
+# Image routes: the Protect and Verify tabs.
 
 import os
 import secrets
@@ -32,12 +32,13 @@ ALLOWED = {".png"}
 
 @bp.route("/")
 def page():
+    # Render the image Protect/Verify page.
     return render_template("image_mod.html", active="image")
 
 
 @bp.post("/protect")
 def protect():
-    """Steps 1-6: Steganographic image embedding and signing."""
+    # Hash the cover, build and seal the payload, embed it, return a download link for the stego PNG.
     path, err = save_upload(request.files.get("cover"), ALLOWED)
     if err:
         return error(err)
@@ -51,16 +52,14 @@ def protect():
     mode = request.form.get("location_mode", "derived")
     offset = request.form.get("start_offset", type=int) or 0
     passphrase = request.form.get("passphrase", "").strip() or DEFAULT_PASSPHRASE
-    # `or 2` would turn an explicit 0 into 2 and silently embed at the wrong
-    # depth, so absent and invalid are kept apart.
+    # 'or 2' would turn an explicit 0 into 2 and silently embed at the wrong depth, so absent and invalid are kept apart.
     requested_depth = request.form.get("lsb_count", type=int)
     depth = 2 if requested_depth is None else requested_depth
     if not 1 <= depth <= 8:
         return error("LSB depth must be from 1 through 8.")
 
-    # Step 4: the signing key. An uploaded key is read in memory and never
-    # saved; with none supplied we fall back to the demo key and say so, rather
-    # than letting the UI imply the operator signed this themselves.
+    # Step 4: the signing key. An uploaded key is read in memory and never saved.
+    # With none supplied, fall back to the demo key.
     try:
         uploaded_priv = load_uploaded_private_key(request.files.get("private_key"))
     except ValueError as exc:
@@ -75,8 +74,7 @@ def protect():
         key_source = "built-in demo key"
     signer_fp = cg.public_key_fingerprint(signer_pub)
 
-    # time.time() alone collides when two protects land in the same second,
-    # and embed() refuses to overwrite, so the second one fails outright.
+    # time.time() alone collides when two protects land in the same second, and embed() refuses to overwrite, so the second one fails outright.
     out_filename = f"stego-{int(time.time())}-{secrets.token_hex(4)}-{Path(path).name}"
     out_path = Path(current_app.config["OUTPUT_DIR"]) / out_filename
 
@@ -166,7 +164,7 @@ def protect():
 
 @bp.post("/verify")
 def verify():
-    """Steps 7-10: Steganographic image extraction and verification."""
+    # Extract and verify a stego PNG, returning the verdict and the recovered payload.
     path, err = save_upload(request.files.get("stego"), ALLOWED)
     if err:
         return error(err)

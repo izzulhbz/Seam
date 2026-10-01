@@ -17,11 +17,7 @@ def download(filename):
 
 @bp.route("/keys/demo-public.pem")
 def demo_public_key():
-    """The demo keypair's PUBLIC half, so a file signed with it can be checked.
-
-    Only ever the public half. The private key stays in the instance directory
-    and is never served.
-    """
+    # Serve the demo keypair's public half, so a file signed with it can be checked. The private key stays in the instance directory and is never served.
     _, public_pem = get_server_keypair(current_app.instance_path)
     return Response(
         public_pem,

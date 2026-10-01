@@ -1,10 +1,9 @@
-"""Flask application factory."""
-
 import os
 from flask import Flask
 
 
 def create_app():
+    # Build the Flask app: config, upload and output directories, blueprints.
     app = Flask(__name__, instance_relative_config=True)
 
     app.config.from_mapping(

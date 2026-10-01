@@ -1,4 +1,4 @@
-"""Audio workflow routes for embedding (Protect) and extraction/verification (Verify)."""
+# Audio routes: the Protect and Verify tabs.
 
 import secrets
 import time
@@ -27,12 +27,13 @@ ALLOWED = {".wav"}
 
 @bp.route("/")
 def page():
+    # Render the audio Protect/Verify page.
     return render_template("audio_mod.html", active="audio")
 
 
 @bp.post("/protect")
 def protect():
-    """Steps 1-6: steganographic audio embedding and signing."""
+    # Hash the cover, build and seal the payload, embed it, return a download link for the stego WAV.
     path, err = save_upload(request.files.get("cover"), ALLOWED)
     if err:
         return error(err)
@@ -54,9 +55,8 @@ def protect():
     if not 1 <= depth <= 8:
         return error("LSB depth must be from 1 through 8.")
 
-    # Step 4: the signing key. An uploaded key is read in memory and never
-    # saved; with none supplied we fall back to the demo key and say so, rather
-    # than letting the UI imply the operator signed this themselves.
+    # Step 4: the signing key. An uploaded key is read in memory and never saved
+    # With none supplied, fall back to the demo key.
     try:
         uploaded_priv = load_uploaded_private_key(request.files.get("private_key"))
     except ValueError as exc:
@@ -71,8 +71,7 @@ def protect():
         key_source = "built-in demo key"
     signer_fp = cg.public_key_fingerprint(signer_pub)
 
-    # time.time() alone collides when two protects land in the same second,
-    # and embed() refuses to overwrite, so the second one fails outright.
+    # time.time() alone collides when two protects land in the same second, and embed() refuses to overwrite, so the second one fails outright.
     out_filename = f"stego-{int(time.time())}-{secrets.token_hex(4)}-{Path(path).name}"
     out_path = Path(current_app.config["OUTPUT_DIR"]) / out_filename
 
@@ -97,9 +96,8 @@ def protect():
         keys = rc.derive_keys(passphrase, media_id)
         sealed_record = rc.seal(payload_bytes, keys, priv_pem)
 
-        # Step 5: start location resolution and embed. A manual slot bypasses
-        # derivation; leaving it out derives the slot from the passphrase and
-        # media ID (offset = HMAC(k_loc, capacity || depth) mod usable slots).
+        # Step 5: start location resolution and embed.
+        # A manual slot bypasses derivation; leaving it out derives the slot from the passphrase and media ID (offset = HMAC(k_loc, capacity || depth) mod usable slots).
         start_slot = manual_slot if (mode == "manual" and manual_slot is not None) else None
 
         _out_path, meta = la.embed(
@@ -138,7 +136,7 @@ def protect():
 
 @bp.post("/verify")
 def verify():
-    """Steps 7-10: steganographic audio extraction and verification."""
+    # Extract and verify a stego WAV, returning the verdict and the recovered payload.
     path, err = save_upload(request.files.get("stego"), ALLOWED)
     if err:
         return error(err)

@@ -1,24 +1,10 @@
-# We hash the cover object, put that hash in the payload, then embed the payload
-# into the cover object. Embedding changes the file, so hashing the stego file
-# later gives a different answer and every genuine file reads as tampered.
+# Canonical hashing of a carrier: zero the embedding planes, then SHA-256.
 
-# THE RULE
-# --------
-# Hash the carrier with the d bit planes we embed into forced to zero.
+# Embedding only writes into planes 0..depth-1, so clearing those planes makes
+# the cover and the stego file hash identically. Real edits move higher bits and break the hash.
 
-#     mask      = ~((1 << d) - 1)
-#     canonical = SHA-256((units & mask).tobytes())
-
-# Embedding only writes into planes 0..d-1, so canonical(cover) is byte-for-byte
-# identical to canonical(stego). Real edits (brightness, crop, splice, re-encode)
-# move higher bits and break it.
-
-# KNOWN LIMITATION
-# ----------------
-# An attacker who changes only planes 0..d-1 will not break this hash. They will
-# destroy the payload and signature instead, so the tool still reports a failure,
-# under a different verdict. State this in the report rather than hiding it.
-
+# An attacker who changes only planes 0..depth-1 will not break the hash, but
+# will destroy the payload and signature.
 
 import hashlib
 import numpy as np
@@ -41,15 +27,13 @@ def sha256(data: bytes) -> bytes:
 
 
 def sha256_hex(data: bytes) -> str:
-    # Lowercase hex digest. This is what goes into the payload.
+    # Lowercase hex digest. Goes into the payload.
     return hashlib.sha256(data).hexdigest()
 
 
 def strip_planes(units: np.ndarray, depth: int) -> np.ndarray:
-    # Return a copy of units with bit planes 0..depth-1 cleared.
-    # Dtype is preserved. Changing it would change the bytes and therefore
-    # the hash.
-    
+    # Copy units with bit planes 0..depth-1 cleared. Dtype is preserved,
+    # changing it would change the bytes and the hash.
     if not 1 <= depth <= 8:
         raise ValueError(f"depth must be 1..8, got {depth}")
 
@@ -67,4 +51,3 @@ def strip_planes(units: np.ndarray, depth: int) -> np.ndarray:
 def canonical_hash(units: np.ndarray, depth: int) -> str:
     # Hex digest of the carrier with the embedding planes zeroed.
     return sha256_hex(strip_planes(units, depth).tobytes())
-

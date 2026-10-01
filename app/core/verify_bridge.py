@@ -1,11 +1,8 @@
-"""Verification bridge connecting image LSB extraction to cryptographic verification (FR7, FR8, FR9).
-
-Implements the official 4-step verification ladder:
-1. locate: Recover start location and extract raw record bytes.
-2. signature: Authenticate digital signature using ECDSA P-256 public key.
-3. rehash: Compute canonical image hash and verify carrier integrity.
-4. verdict: Map findings to one of the six project verdicts.
-"""
+# Joins LSB extraction to the cryptographic checks, in four steps:
+#   1. locate     recover the start location and the raw record bytes
+#   2. signature  authenticate the ECDSA signature
+#   3. rehash     recompute the canonical carrier hash and cross-check
+#   4. verdict    map the findings to one of the six verdicts
 
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
@@ -21,22 +18,13 @@ from . import placement as pm
 from . import record as rc
 
 
-# Default demo passphrase from conftest
+# Default passphrase if none supplied.
 DEFAULT_PASSPHRASE = "correct horse battery staple"
 
 
 def load_uploaded_private_key(file_storage) -> Optional[bytes]:
-    """Read an uploaded ECDSA private key straight from the request stream.
-
-    Deliberately never touches disk. save_upload() would write it into
-    instance/uploads, where it would sit around in cleartext long after the
-    request; a signing key has no business being persisted server-side at all.
-
-    Returns None when no file was supplied, so the caller can fall back to the
-    demo key. Raises ValueError when a file was supplied but is not a usable
-    private key, because silently falling back would sign with the wrong key
-    and still report success.
-    """
+    # Read an uploaded ECDSA private key from the request stream.
+    # Returns None when no file was suppliedy.
     if file_storage is None or not file_storage.filename:
         return None
 
@@ -51,7 +39,7 @@ def load_uploaded_private_key(file_storage) -> Optional[bytes]:
 
 
 def load_uploaded_public_key(file_storage) -> Optional[bytes]:
-    """Read an uploaded public key. Returns None when none was supplied."""
+    # Read an uploaded public key. Returns None when none was supplied.
     if file_storage is None or not file_storage.filename:
         return None
 
@@ -66,7 +54,7 @@ def load_uploaded_public_key(file_storage) -> Optional[bytes]:
 
 
 def get_server_keypair(instance_path: Optional[str] = None) -> Tuple[bytes, bytes]:
-    """Retrieve or generate persistent demo keypair in instance directory."""
+    # Load the demo keypair from the instance directory, generating it on first use. Returns (private_pem, public_pem).
     if instance_path:
         keys_dir = Path(instance_path) / "keys"
     else:
@@ -85,7 +73,8 @@ def get_server_keypair(instance_path: Optional[str] = None) -> Tuple[bytes, byte
 
 
 def rgb_planes(image_or_path: Union[str, Path, Image.Image]) -> np.ndarray:
-    """Extract flattened 1D array of RGB channels for canonical hashing."""
+    # Flatten an image's RGB channels into a 1D array for canonical hashing.
+    # Alpha is dropped, because embedding never writes to it.
     if isinstance(image_or_path, (str, Path)):
         with Image.open(image_or_path) as img:
             return np.array(img)[..., :3].ravel()
@@ -102,16 +91,8 @@ def verify_image(
     location_mode: str = "derived",
     start_offset: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Execute the full steganographic verification ladder for a PNG image.
-
-    Returns the standard UI response dictionary containing:
-        ok (bool)
-        verdict (str)
-        reason (str)
-        steps (list of dicts with id, status, detail)
-        payload (dict, if recovered)
-        metadata (dict, if recovered)
-    """
+    # Run the four-step verification ladder over a PNG.
+    # Returns the response dict the GUI renders: ok, verdict, reason, steps, and payload plus metadata once they have been recovered.
     image_path = Path(image_path)
     effective_passphrase = passphrase if (passphrase is not None and passphrase != "") else DEFAULT_PASSPHRASE
     if public_pem is None:
@@ -136,7 +117,7 @@ def verify_image(
             "steps": steps,
         }
 
-    # Step 1 (locate): read bootstrap header and extract raw record bytes
+    # Step 1 - locate: read bootstrap header and extract raw record bytes
     try:
         with li.load_png(image_path) as img:
             pixel_count = img.width * img.height
@@ -167,8 +148,7 @@ def verify_image(
             keys = rc.derive_keys(effective_passphrase, media_id)
 
             # The bootstrap carries only the depth. A manual start is supplied by
-            # the operator; otherwise it is re-derived from k_loc exactly as
-            # embed() derived it. Nothing about the location is stored in the file.
+            # the operator; otherwise it is re-derived from k_loc exactly as embed() derived it.
             if location_mode == "manual" and start_offset is not None:
                 target_start = start_offset
             else:
@@ -179,17 +159,13 @@ def verify_image(
                 )
 
             # Two passes over one route. generate_pixel_route() is prefix-stable,
-            # so the 10-byte header read and the full record read walk the same
-            # pixels - which is what lets the length live in the record rather
-            # than the bootstrap.
+            # so the 10-byte header read and the full record read walk the same pixel.
             route = li.generate_pixel_route(pixel_count, target_start, keys.k_loc, li.RESERVED_PIXELS)
             header_bytes_rec = li.extract_payload_bytes(img, rc.HEADER_LEN, lsb_count, route)
 
             # A wrong passphrase, media ID or manual offset makes these 10 bytes
-            # effectively random. parse_header() catches that on the magic, and
-            # a garbage BODY_LEN can also exceed the carrier - both mean the same
-            # thing, so both surface as wrong-start-location rather than leaking
-            # out through the generic handler below as cannot-verify.
+            # effectively random. parse_header() catches that on the magic, and a garbage BODY_LEN can also exceed the carrier.
+            # Both mean the same, so both show as wrong-start-location rather than leaking out through the generic handler as cannot-verify.
             try:
                 info = rc.parse_header(header_bytes_rec, keys)
                 payload_length = rc.record_length(info)
@@ -236,7 +212,7 @@ def verify_image(
             "steps": steps,
         }
 
-    # Step 2 (signature & envelope): open record, check magic, authenticate signature
+    # Step 2 - signature & envelope: open record, check magic, authenticate signature
     payload = None
     info = None
     try:
@@ -298,7 +274,7 @@ def verify_image(
             "steps": steps,
         }
 
-    # Step 3 (rehash): cross-checks and carrier SHA-256 hash comparison
+    # Step 3 - rehash: cross-checks and carrier SHA-256 hash comparison
     # Cross-check 1: Media ID match
     if payload.get("mediaId") != media_id:
         steps[2]["status"] = "failed"
@@ -313,7 +289,7 @@ def verify_image(
             "payload": payload,
         }
 
-    # Cross-check 2: Depth match (guarding against unauthenticated bootstrap edits)
+    # Cross-check 2: Depth match. Guards against unauthenticated bootstrap edits
     if payload.get("lsbDepth") != lsb_count:
         steps[2]["status"] = "failed"
         steps[2]["detail"] = (
@@ -350,7 +326,7 @@ def verify_image(
     steps[2]["status"] = "done"
     steps[2]["detail"] = f"Carrier canonical hash matched SHA-256: {computed_hash[:16]}..."
 
-    # Step 4 (verdict): Authentic
+    # Step 4 - verdict: Authentic
     steps[3]["status"] = "done"
     steps[3]["detail"] = "Authentic: Signature and image integrity verified."
 
@@ -382,19 +358,11 @@ def verify_audio(
     location_mode: str = "derived",
     start_slot: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Execute the full steganographic verification ladder for a WAV file.
-
-    Unlike lsb_image's bootstrap (which stores start_index and payload_length),
-    the audio bootstrap only ever carries the LSB depth - the location is
-    derived, never stored, and the record length is not known until the
-    24-byte record header has been read. So this does the genuine two-pass
-    extraction the workflow spec describes: read the header at the derived
-    slots, learn the real length from it, then read the whole record from the
-    same start. generate_slot_route() is prefix-stable, so both reads agree on
-    where the header bytes live.
-
-    Returns the same response shape as verify_image().
-    """
+    # Run the four-step verification ladder over a WAV. Same response shape as verify_image().
+    # The bootstrap carries only the depth, so the record length is unknown
+    # until the 10-byte record header has been read. Two passes: read the header
+    # at the derived slots, learn the real length, then read the whole record from the same start.
+    # The route is prefix-stable, so both reads agree on where the header bytes live.
     audio_path = Path(audio_path)
     effective_passphrase = passphrase if (passphrase is not None and passphrase != "") else DEFAULT_PASSPHRASE
     if public_pem is None:
@@ -417,7 +385,7 @@ def verify_audio(
             "steps": steps,
         }
 
-    # Step 1 (locate): bootstrap depth, derived location, two-pass record read
+    # Step 1 - locate: bootstrap depth, derived location, two-pass record read
     try:
         samples, params = la.load_wav(audio_path)
         keys = rc.derive_keys(effective_passphrase, media_id)
@@ -442,13 +410,12 @@ def verify_audio(
         else:
             target_start_slot = pm.derive_start_slot(keys.k_loc, capacity, depth, usable)
 
-        # Pass 1: the 24-byte record header, to learn the real record length.
+        # Pass 1: the record header, to learn the real record length.
         header_route = pm.generate_slot_route(usable, target_start_slot, rc.HEADER_LEN * 8, keys.k_loc)
         header_bytes = la.read_slots(samples, rc.HEADER_LEN, depth, header_route)
         info = rc.parse_header(header_bytes, keys)  # raises WrongStartLocation
 
-        # Pass 2: the whole record, from the same start - the route is
-        # prefix-stable, so this re-reads the same header bytes plus the rest.
+        # Pass 2: the whole record, from the same start. The route is prefix-stable, so this re-reads the same header bytes plus the rest.
         total_len = rc.record_length(info)
         full_route = pm.generate_slot_route(usable, target_start_slot, total_len * 8, keys.k_loc)
         raw_record = la.read_slots(samples, total_len, depth, full_route)
@@ -482,7 +449,7 @@ def verify_audio(
             "steps": steps,
         }
 
-    # Step 2 (signature & envelope): open record, check magic, authenticate signature
+    # Step 2 - signature & envelope: open record, check magic, authenticate signature
     payload = None
     try:
         payload, info2 = rc.open_payload(raw_record, keys, public_pem)
@@ -543,7 +510,7 @@ def verify_audio(
             "steps": steps,
         }
 
-    # Step 3 (rehash): cross-checks and carrier SHA-256 hash comparison
+    # Step 3 - rehash: cross-checks and carrier SHA-256 hash comparison
     if payload.get("mediaId") != media_id:
         steps[2]["status"] = "failed"
         steps[2]["detail"] = f"Payload mediaId '{payload.get('mediaId')}' does not match expected '{media_id}'."
@@ -591,7 +558,7 @@ def verify_audio(
     steps[2]["status"] = "done"
     steps[2]["detail"] = f"Carrier canonical hash matched SHA-256: {computed_hash[:16]}..."
 
-    # Step 4 (verdict): Authentic
+    # Step 4 - verdict: Authentic
     steps[3]["status"] = "done"
     steps[3]["detail"] = "Authentic: Signature and audio integrity verified."
 

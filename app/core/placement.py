@@ -1,3 +1,5 @@
+# Key derivation and the two placement routes: sorted pixels for images, a keyed permutation for audio.
+
 import hashlib
 import hmac
 import unicodedata
@@ -7,26 +9,16 @@ PLACEMENT_KDF_ITERATIONS = 200_000
 PLACEMENT_KEY_BYTES = 32
 PLACEMENT_DOMAIN = b"STGI-route-v1\x00"
 PLACEMENT_SALT_DOMAIN = b"STGI-media-v1\x00"
-# Subkey labels. record.py imports these so the two modules cannot drift apart.
+# Subkey labels. record.py imports these so the two modules doesnt drift apart.
 LABEL_LOCATION = b"location"
 LABEL_ENCRYPTION = b"encryption"
 LABEL_MAGIC = b"magic"
-# Operational limit, not a header field. One-million-pixel route benchmark:
 MAX_ROUTE_PIXELS = 2_000_000
 
 
 def media_salt(media_id):
-    """PBKDF2 salt for a media ID.
-
-    The salt is the media ID, not a random value, so it is never stored in the
-    file: a verifier who does not know the media ID cannot derive anything. The
-    cost is that a media ID is low-entropy and predictable, so an attacker who
-    knows it can precompute a passphrase dictionary offline. The 200,000
-    PBKDF2 iterations are what make that expensive.
-
-    NFC normalisation means an ID that looks identical derives identically
-    regardless of how the caller's keyboard or filesystem encoded it.
-    """
+    # Build the PBKDF2 salt from a media ID. NFC-normalised, so an ID that
+    # looks identical derives identically whatever encoded it.
     if not isinstance(media_id, str) or not media_id.strip():
         raise ValueError("Media ID must be a nonempty string.")
     try:
@@ -37,12 +29,8 @@ def media_salt(media_id):
 
 
 def derive_seed(passphrase, media_id):
-    """Stretch passphrase into the 32-byte seed, salted with the media ID.
-
-    This is the expensive step - 200,000 PBKDF2 iterations, roughly 70ms - and
-    it is the only place it happens. The seed is never used as a key directly;
-    everything else is an HMAC subkey derived from it.
-    """
+    # Stretch the passphrase into the 32-byte seed, salted with the media ID.
+    # The expensive step, roughly 70ms, and the only place it happens.
     if not isinstance(passphrase, str) or not passphrase:
         raise ValueError("Passphrase must be a nonempty string.")
     try:
@@ -57,38 +45,21 @@ def derive_seed(passphrase, media_id):
 
 
 def subkey(seed, label):
-    """One labelled subkey. Different labels give unrelated keys."""
+    # Derive one labelled 32-byte subkey. Different labels give unrelated keys.
     return hmac.digest(seed, label, "sha256")
 
 
 def derive_placement_key(passphrase, media_id):
-    """The route key: k_loc, the location subkey of the seed.
-
-    Same passphrase plus same media ID always gives the same key, which is what
-    lets the verifier rebuild the route. Either one differing gives an
-    unrelated key and therefore an unrelated route.
-
-    This is k_loc, not the raw seed. Using the seed itself would mean the route
-    key and the encryption key were the same value, so recovering one would
-    hand over the other.
-
-    Callers that also need k_enc or k_mag should call record.derive_keys()
-    once and take .k_loc from it rather than calling this as well - each call
-    pays the full PBKDF2 cost.
-    """
+    # Derive k_loc, the route key, from the passphrase and media ID.
+    # Callers needing k_enc or k_mag as well should use record.derive_keys()
+    # instead, because each call here pays the full PBKDF2 cost.
     return subkey(derive_seed(passphrase, media_id), LABEL_LOCATION)
 
 
 def derive_start_slot(placement_key, capacity, depth, usable_slots):
-    """The derived start location, per the workflow spec's step 11:
-
-        offset = HMAC(k_loc, capacity || depth) mod len(usable)
-
-    Nothing about the location is stored in the carrier - the verifier re-derives
-    it from the same passphrase and media ID. Because capacity and depth are both
-    mixed in, the same passphrase lands the record somewhere different in every
-    file, and at a different place again if the depth changes.
-    """
+    # Derive where the record starts: offset = HMAC(k_loc, capacity || depth) mod usable_slots
+    # Mixing in capacity and depth lands the record somewhere different in every file, and
+    # somewhere different again at a different depth.
     for name, value in (("Capacity", capacity), ("Usable slot count", usable_slots)):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError(f"{name} must be a positive integer.")
@@ -106,18 +77,12 @@ FEISTEL_ROUNDS = 4
 
 
 def _permute_slot(index, usable_slots, placement_key):
-    """Map one index in [0, usable_slots) to another, bijectively.
-
-    A small Feistel network keyed by k_loc. Feistel is bijective by
-    construction whatever the round function does, so this is a genuine
-    permutation - no two indices ever collide, which is what stops two payload
-    bits landing in the same slot.
-
-    The domain is rounded up to a power of two so the halves line up; anything
-    that lands outside [0, usable_slots) is fed back through until it lands
-    inside. That is cycle-walking, and it preserves bijectivity because the
-    out-of-range values form their own closed cycles.
-    """
+    # Map one index in [0, usable_slots) to another, bijectively.
+    # A 4-round Feistel network keyed by k_loc. Feistel is bijective whatever the round function does,
+    # so no two indices collide and no two payload bits land in the same slot.
+    # The domain is rounded up to a power of two so the halves line up.
+    # Anything landing outside the range is fed back through until it lands inside,
+    # which preserves bijectivity because those values form their own closed cycles.
     half = max(1, ((usable_slots - 1).bit_length() + 1) >> 1)
     mask = (1 << half) - 1
     while True:
@@ -133,23 +98,13 @@ def _permute_slot(index, usable_slots, placement_key):
 
 
 def generate_slot_route(usable_slots, start_slot, needed_bits, placement_key):
-    """A scattered run of slots, keyed by k_loc.
-
-    Walks start_slot, start_slot+1, ... through a keyed permutation, so
-    consecutive payload bits land far apart rather than in a contiguous run.
-    Without k_loc the ordering cannot be reproduced, so the bits cannot even be
-    reassembled in sequence.
-
-    Prefix-stable: index i always maps to the same slot, so the first m slots of
-    an n-bit request are exactly the slots of an m-bit request. Extraction
-    depends on that entirely - it reads the record header first, learns the real
-    length from it, then reads the whole record from the same start.
-
-    Costs a few HMACs per bit needed, and crucially does NOT touch every slot in
-    the carrier. generate_pixel_route() sorts the whole domain, which is fine for
-    an image but not here: a 30-second stereo clip at depth 4 has over 10 million
-    slots, where sorting would take about 48 seconds against 68 ms for this.
-    """
+    # Build the audio route: walk start_slot, start_slot+1, ... through a keyed
+    # permutation, so consecutive payload bits land far apart.
+    # Prefix-stable. Index i always maps to the same slot, so the first m slots of an n-bit request are exactly the slots of an m-bit request.
+    # Extraction relies on this to read the record header, learn the real length, then read the whole record from the same start.
+    # Costs a few HMACs per bit needed and does not touch every slot in the carrier. 
+    # generate_pixel_route() sorts the whole domain, which suits an image but not audio:
+    # a 30-second stereo clip at depth 4 has over 10 million slots, where sorting takes about 48 seconds against 68 ms here.
     for name, value in (
         ("Usable slot count", usable_slots),
         ("Bits needed", needed_bits),
@@ -174,7 +129,7 @@ def generate_slot_route(usable_slots, start_slot, needed_bits, placement_key):
 
 
 def generate_pixel_route(pixel_count, start_index, placement_key, reserved):
-
+    # Build the image route: HMAC every eligible pixel, then order them by digest. start_index comes first, the rest follow in sorted order.
     if isinstance(pixel_count, bool) or not isinstance(pixel_count, int):
         raise ValueError("Pixel count must be an integer.")
     if isinstance(reserved, bool) or not isinstance(reserved, int) or reserved < 0:

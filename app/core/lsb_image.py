@@ -1,13 +1,9 @@
-"""LSB replacement for images (FR1, FR5, FR8). PNG only - JPEG re-encoding
-destroys the LSBs.
+# LSB replacement for images. PNG only.
 
-start_index counts PIXELS, not channel values: it is y * width + x, so on a
-40-wide image x=10, y=3 is index 130. Each pixel on the route carries bits in
-all three of R, G and B, so one pixel holds 3 * lsb_count bits. Alpha is never
-written to. Pixels 0..RESERVED_PIXELS-1 are reserved for the bootstrap header
-and are excluded from the payload route.
-"""
-
+# start_index counts pixels, not channel values: it is y * width + x. Each pixel
+# on the route carries bits in all three of R, G and B, so one pixel holds
+# 3 * lsb_count bits. Alpha is never written to. Pixels 0..RESERVED_PIXELS-1 are
+# reserved for the bootstrap header and excluded from the payload route.
 
 import os
 import struct
@@ -25,20 +21,17 @@ from .placement import (
 )
 
 
-# The bootstrap needs BOOTSTRAP_STRUCT.size * 8 channel values, which is 22
-# pixels at 8 bytes. The reserved block stays at 86 so the header can grow
-# without moving the payload route, and so members 2, 3 and 5 keep one constant.
 RESERVED_PIXELS = 86
 UINT32_MAX = 2**32 - 1
 FORMAT_MARKER = b"STGI"
 FORMAT_VERSION = 1
-# Depth only. The start location comes from k_loc and the record carries its
-# own length, so neither is stored here - matching the audio lane.
+# Depth only. The start location comes from k_loc and the record carries its own length.
 BOOTSTRAP_STRUCT = struct.Struct(">4sBB2s")
 
 
 def load_png(image_path):
-    
+    # Load an 8-bit RGB or RGBA PNG, rejecting anything else. Raises ValueError
+    # for the wrong format, a corrupt file, or dimensions past Pillow's limit.
     with open(image_path, "rb") as source:
         # Inspect IHDR before Pillow can reduce a 16-bit RGB/RGBA source to 8 bits.
         header = source.read(33)
@@ -77,7 +70,7 @@ def load_png(image_path):
 
 
 def capacity_bits(image, lsb_count):
-    
+    # Usable bits = (pixels - 86) * 3 channels * lsb_count.
     if not isinstance(image, Image.Image) or image.mode not in ("RGB", "RGBA"):
         raise ValueError("Expected a loaded RGB or RGBA Pillow image.")
     if isinstance(lsb_count, bool) or not isinstance(lsb_count, int):
@@ -90,7 +83,7 @@ def capacity_bits(image, lsb_count):
 
 
 def validate_encoding_settings(image, data, lsb_count, x, y):
-    
+    # Check the image, payload and start coordinates fit together.
     available_bits = capacity_bits(image, lsb_count)
     if not isinstance(data, bytes):
         raise ValueError("Payload must be bytes; encode text as UTF-8 first.")
@@ -118,12 +111,7 @@ def validate_encoding_settings(image, data, lsb_count, x, y):
 
 
 def build_bootstrap_header(lsb_count):
-    """The 8-byte bootstrap: marker, version, depth, reserved.
-
-    It carries the depth and nothing else. The start location is derived from
-    k_loc, and the record's own header carries its length, so neither needs
-    storing here - the same design the audio lane uses.
-    """
+    # Pack the 8-byte bootstrap: marker, version, depth, two reserved bytes.
     if isinstance(lsb_count, bool) or not isinstance(lsb_count, int):
         raise ValueError("LSB count must be an integer.")
     if not 1 <= lsb_count <= 8:
@@ -138,7 +126,8 @@ def build_bootstrap_header(lsb_count):
 
 
 def parse_bootstrap_header(header_bytes):
-
+    # Unpack a bootstrap header into {"lsb_count": depth}, rejecting a bad
+    # marker, an unsupported version, or nonzero reserved bytes.
     if not isinstance(header_bytes, bytes) or len(header_bytes) != BOOTSTRAP_STRUCT.size:
         raise ValueError(f"Bootstrap header must be exactly {BOOTSTRAP_STRUCT.size} bytes.")
 
@@ -156,7 +145,7 @@ def parse_bootstrap_header(header_bytes):
 
 
 def embed_bootstrap_header(image, header_bytes):
-
+    # Write the header into plane 0 of the reserved pixels.
     if not isinstance(image, Image.Image) or image.mode not in ("RGB", "RGBA"):
         raise ValueError("Expected a loaded RGB or RGBA Pillow image.")
     if image.width * image.height < RESERVED_PIXELS:
@@ -179,7 +168,7 @@ def embed_bootstrap_header(image, header_bytes):
 
 
 def read_bootstrap_header(image):
-    """Read 32 raw header bytes without changing pixels; parse separately."""
+    # Read the raw bootstrap bytes without changing pixels. Parse separately.
     if not isinstance(image, Image.Image) or image.mode not in ("RGB", "RGBA"):
         raise ValueError("Expected a loaded RGB or RGBA Pillow image.")
     if image.width * image.height < RESERVED_PIXELS:
@@ -198,7 +187,8 @@ def read_bootstrap_header(image):
 
 
 def embed_payload_bytes(image, data, lsb_count, route):
-    
+    # Write data bits MSB-first along the route, lsb_count bits per channel.
+    # Rejects a route with gaps or repeated indices.
     available_bits = capacity_bits(image, lsb_count)
     if not isinstance(data, bytes):
         raise ValueError("Payload must be bytes; encode text as UTF-8 first.")
@@ -247,11 +237,7 @@ def embed_payload_bytes(image, data, lsb_count, route):
 
 
 def extract_payload_bytes(image, payload_length, lsb_count, route):
-    """Recover raw bytes for testing; discard final padding, not unused channels.
-
-    Require a complete list/tuple route. Validate length and route before
-    allocating the result or reading pixels. This does not verify authenticity.
-    """
+    # Read payload_length bytes back along the route. No authenticity checks.
     available_bits = capacity_bits(image, lsb_count)
     if isinstance(payload_length, bool) or not isinstance(payload_length, int):
         raise ValueError("Payload byte length must be an integer.")
@@ -301,15 +287,8 @@ def extract_payload_bytes(image, payload_length, lsb_count, route):
 
 
 def embed(image_path, data, output_path, *, lsb_count, passphrase, media_id, x=None, y=None):
-    """Embed a sealed record into a PNG and write the stego file.
-
-    x and y are optional. Leave them out and the start pixel is derived from
-    k_loc, which is what extract() assumes by default - the two then agree
-    without anything about the location being stored in the file. Supply them
-    for operator-chosen placement, in which case the verifier has to be given
-    the same start index; nothing in the carrier records it.
-    """
-
+    # Embed a sealed record into a PNG and write the stego file. Returns the output path.
+    # Omit x and y and the start pixel is derived from k_loc, which is what extract() assumes.
     source_path = Path(image_path)
     destination = Path(output_path)
     if destination.suffix.lower() != ".png":
@@ -370,26 +349,10 @@ def embed(image_path, data, output_path, *, lsb_count, passphrase, media_id, x=N
 
 
 def extract(image_path, passphrase=None, media_id=None, *, start_index=None, length=None):
-    """Recover payload bytes and start-location metadata from a stego PNG image.
-
-    Workflow (FR1, FR7, FR8):
-    1. Validates PNG signature and dimensions before loading pixel data.
-    2. Loads PNG and reads the 8-byte bootstrap header from the reserved pixels.
-    3. Parses header: validates magic marker b'STGI', version and lsb_count (1..8).
-       The bootstrap carries the depth and nothing else.
-    4. Derives the 32-byte placement key from the passphrase and media_id via PBKDF2,
-       and with it the start location - which is not stored in the file.
-    5. Reconstructs the deterministic pseudo-random pixel route using HMAC-SHA256.
-    6. Extracts `length` bytes along that route from the RGB channels.
-
-    `length` is required, because the bootstrap no longer stores one. A caller
-    that does not know it yet reads the record header first (10 bytes) and takes
-    the length from there - the route is prefix-stable, so both reads walk the
-    same pixels. See verify_bridge.verify_image().
-
-    Returns:
-        tuple[bytes, dict]: (payload_bytes, metadata)
-    """
+    # Read length bytes of record from a stego PNG. Returns (payload_bytes, metadata).
+    # Depth comes off the bootstrap. The start location is derived from the passphrase and media ID unless start_index is given.
+    # length is required, because the bootstrap does not store one.
+    # The route is prefix-stable, so both reads walk the same pixels.
     # Support backward-compatible positional call extract(image_path, start_index, length)
     if isinstance(passphrase, int) and isinstance(media_id, int):
         start_index = passphrase
@@ -413,8 +376,7 @@ def extract(image_path, passphrase=None, media_id=None, *, start_index=None, len
         header = parse_bootstrap_header(read_bootstrap_header(image))
         lsb_count = header["lsb_count"]
 
-        # The bootstrap no longer carries a start index. A caller that does not
-        # supply one derives it the same way embed() did.
+        # Start index is derived the same way embed() did.
         if start_index is None:
             if passphrase is None or media_id is None:
                 raise ValueError(
@@ -460,23 +422,9 @@ def extract(image_path, passphrase=None, media_id=None, *, start_index=None, len
 
 
 def extract_for_testing(image_path, passphrase, media_id, length=None):
-    """Recover record bytes for round-trip tests, without authenticity checks.
-
-    With `length` given, reads exactly that many bytes - for tests that embed
-    arbitrary bytes rather than a sealed record. With it omitted, assumes the
-    embedded data IS a record and does the two-pass read to find its length.
-
-    Inverse of embed(). Reads the bootstrap for the depth, derives the start
-    from the passphrase and media ID, then does the same two-pass read the
-    verifier does: the record header first for the length, then the whole
-    record. Says nothing about whether the record is genuine - the signature
-    and hash checks live above this layer.
-
-    Imports `record` locally. This module sits below the record format and has
-    no business knowing it; the exception is made here because this helper
-    exists to exercise a full round trip, and a module-level import would put
-    the dependency in the graph for every caller.
-    """
+    # Recover record bytes for round-trip tests, without authenticity checks.
+    # Imports record locally. This module sits below the record format, so a
+    # module-level import would put that dependency in the graph for every caller.
     if length is not None:
         payload, _ = extract(image_path, passphrase, media_id, length=length)
         return payload
@@ -489,4 +437,3 @@ def extract_for_testing(image_path, passphrase, media_id, length=None):
         image_path, passphrase, media_id, length=rc.HEADER_LEN + body_len + sig_len
     )
     return payload
-

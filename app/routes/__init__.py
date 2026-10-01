@@ -1,21 +1,13 @@
-"""Flask blueprints. No crypto or bit-twiddling here - call into app.core.
-
-Response contract, shared by all four handlers:
-
-    {
-      "ok":           bool,
-      "verdict":      one of authentic | tampered | signature-invalid |
-                      payload-missing | wrong-start-location | cannot-verify,
-      "reason":       one sentence explaining the verdict (step 10),
-      "download_url": only on a successful protect (step 6),
-      "steps":        [{"id": ..., "status": "done|failed|todo", "detail": ...}]
-    }
-
-Each step id matches a data-step attribute in the flow list on the page, so
-whatever you put in `detail` is what the marker reads next to that step. Use it
-for the real values: the hash, the derived offset and how it was derived, the
-signature check outcome.
-"""
+# Flask blueprints. Call into app.core.
+# Every handler returns the same shape:
+#     {
+#       "ok":           bool,
+#       "verdict":      one of authentic | tampered | signature-invalid |
+#                       payload-missing | wrong-start-location | cannot-verify,
+#       "reason":       one sentence explaining the verdict,
+#       "download_url": only on a successful protect,
+#       "steps":        [{"id": ..., "status": "done|failed|todo", "detail": ...}]
+#     }
 
 import os
 import secrets
@@ -32,7 +24,7 @@ VERIFY_STEPS = ["locate", "signature", "rehash", "verdict"]
 
 
 def save_upload(file_storage, allowed_ext):
-    """Validate and store an upload. Returns (path, error_message)."""
+    # Validate an upload's extension and save it.
     if file_storage is None or file_storage.filename == "":
         return None, "Choose a file first."
 
@@ -41,8 +33,7 @@ def save_upload(file_storage, allowed_ext):
     if ext not in allowed_ext:
         return None, f"{ext or 'That file'} is not supported. Use {', '.join(allowed_ext)}."
 
-    # Random suffix as well as the timestamp: two uploads of the same filename
-    # within one second would otherwise overwrite each other.
+    # Random suffix as well as the timestamp: two uploads of the same filename within one second would overwrite each other.
     path = os.path.join(
         current_app.config["UPLOAD_DIR"], f"{int(time.time())}-{secrets.token_hex(4)}-{name}"
     )
@@ -51,7 +42,7 @@ def save_upload(file_storage, allowed_ext):
 
 
 def todo(feature, steps):
-    """Placeholder response while the core is stubbed. Delete once it's real."""
+    # Placeholder 501 response for a feature that is not wired up yet.
     return jsonify({
         "ok": False,
         "verdict": "cannot-verify",
@@ -62,4 +53,5 @@ def todo(feature, steps):
 
 
 def error(message):
+    # A cannot-verify response carrying one explanatory sentence.
     return jsonify({"ok": False, "verdict": "cannot-verify", "reason": message})

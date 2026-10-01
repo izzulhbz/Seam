@@ -1,13 +1,4 @@
-/* Seam - tabs, file drop zones, and form submission.
-
-   Each form posts as multipart and expects JSON back:
-
-     { ok, verdict, reason, download_url,
-       steps: [ { id, status, detail }, ... ] }
-
-   `id` matches a data-step attribute in the flow list beside the form, and
-   `status` is one of done / failed / todo. Anything the server does not mention
-   keeps the placeholder text it was rendered with. */
+/* Seam - tabs, file drop zones, and form submission. */
 
 (function () {
   "use strict";

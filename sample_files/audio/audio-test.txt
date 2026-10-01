@@ -1,0 +1,8 @@
+audio1.wav - Original audio
+audio1-stego - audio after embed
+
+
+Values to put if use provided tamper cases:
+Media ID: AUD-01-12-26
+Passphrase: cybersec
+Key: public_key_ecdsa_bob.pem
