@@ -37,6 +37,10 @@ instance/
 .env
 .env.*
 
+# Exception: the throwaway demo keys in keys/ are published on purpose,
+# so the sample files can be verified after cloning (see keys/Readme.md).
+!keys/**/*.pem
+
 # --- Project working files ---
 instance/uploads/
 instance/outputs/
